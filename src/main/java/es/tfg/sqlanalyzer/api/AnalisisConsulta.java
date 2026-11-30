@@ -4,8 +4,9 @@ import java.io.Serializable;
 import java.util.List;
 
 /**
- * Respuesta de la API al análisis de una consulta o procedimiento (módulo 2). Parte 1: el SQL recibido y la BBDD
- * objetivo comprobada. Si no es válida, errores dice por qué (por ejemplo, que la BBDD no es del módulo 1).
+ * Respuesta de la API al análisis de una consulta o procedimiento (módulo 2).
+ * Parte 1: la BBDD objetivo comprobada. Parte 2: el parseo con pglast (error de sintaxis o SQL formateado).
+ * Si no es válida, errores dice por qué (error de sintaxis, BBDD que no es del módulo 1...).
  */
 public record AnalisisConsulta(boolean valido,
                                List<ErrorDdl> errores,
@@ -14,5 +15,13 @@ public record AnalisisConsulta(boolean valido,
                                // BBDD objetivo; null si no se ha elegido (solo análisis estático).
                                String bbdd,
                                // Versión de PostgreSQL del servidor de la BBDD objetivo.
-                               String version) implements Serializable {
+                               String version,
+                               // Error de sintaxis: su línea con «^» debajo de la posición. Null si no se conoce.
+                               String marca,
+                               // Tipo de sentencia según pglast (SelectStmt, UpdateStmt...).
+                               String sentencia,
+                               // SQL formateado por pglast; null si no se ha pedido o no se ha podido formatear.
+                               String formateado,
+                               // Avisos que no impiden el análisis (por ejemplo, que no se haya podido formatear).
+                               List<String> avisos) implements Serializable {
 }

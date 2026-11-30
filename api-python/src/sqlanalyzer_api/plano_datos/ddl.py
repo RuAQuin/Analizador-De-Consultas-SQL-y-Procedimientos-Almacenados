@@ -42,6 +42,30 @@ def linea_columna(texto: str, posicion: int) -> tuple[int, int]:
     return linea, columna
 
 
+def posicion_error(texto: str, error: ParseError) -> int | None:
+    """Posición del error de sintaxis (0-based, en caracteres), o None si pglast no la da.
+
+    pglast la descuadra si antes del error hay caracteres de más de un byte (tildes, ñ, €...): devuelve la
+    posición real menos los bytes de más. Se corrige repitiendo el parseo con cada carácter no ASCII cambiado por
+    «a» (una letra vale igual en cadenas, comentarios e identificadores): ahí caracteres y bytes coinciden.
+    """
+    posicion = error.args[1] if len(error.args) > 1 and isinstance(error.args[1], int) else None
+    if posicion is None or texto.isascii():
+        return posicion
+    try:
+        parse_sql(_en_ascii(texto))
+    except ParseError as otro:
+        # Mismo error (con los mismos cambios en el mensaje): su posición es la buena.
+        if otro.args[0] == _en_ascii(error.args[0]) and len(otro.args) > 1 and isinstance(otro.args[1], int):
+            return otro.args[1]
+    # El error estaba en el propio carácter no ASCII (al cambiarlo, desaparece o cambia): sin posición.
+    return None
+
+
+def _en_ascii(texto: str) -> str:
+    return "".join(c if c.isascii() else "a" for c in texto)
+
+
 def nombre_tabla(relacion: ast.RangeVar) -> str:
     """Devuelve el nombre de la tabla. Sin esquema, PostgreSQL la crea en public: «public.clientes» y
     «clientes» son la misma tabla y las dos se nombran «clientes»."""
@@ -61,9 +85,10 @@ def parsear_ddl(ddl: str) -> ResultadoDdl:
     # Monta el mensaje con el texto de PostgreSQL.
     except ParseError as e:
         mensaje = f"Error de sintaxis: {e.args[0]}"
-        # pglast devuelve (mensaje, posición del error contada desde 0).
-        if len(e.args) > 1 and isinstance(e.args[1], int):
-            linea, columna = linea_columna(ddl, e.args[1])
+        # pglast devuelve (mensaje, posición del error contada desde 0), descuadrada con tildes o ñ.
+        posicion = posicion_error(ddl, e)
+        if posicion is not None:
+            linea, columna = linea_columna(ddl, posicion)
             return ResultadoDdl(errores=[ErrorDdl(mensaje, linea, columna)])
         return ResultadoDdl(errores=[ErrorDdl(mensaje)])
 

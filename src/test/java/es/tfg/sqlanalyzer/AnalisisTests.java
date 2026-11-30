@@ -22,6 +22,7 @@ import java.util.List;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -32,7 +33,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * Módulo 2, parte 1: el SQL y la BBDD objetivo, con la API simulada.
+ * Módulo 2, con la API simulada. Parte 1: el SQL y la BBDD objetivo. Parte 2: error de sintaxis o SQL formateado.
  * Registro: «mia» (de pepe), «ajena» (de otro), «borrada» (ya no existe) y la copia de «mia» en otro equipo.
  */
 @SpringBootTest
@@ -64,7 +65,13 @@ class AnalisisTests {
     }
 
     private static AnalisisConsulta recibido(String tipo, String bbdd) {
-        return new AnalisisConsulta(true, List.of(), tipo, bbdd, bbdd == null ? null : "17.6");
+        return new AnalisisConsulta(true, List.of(), tipo, bbdd, bbdd == null ? null : "17.6", null, "SelectStmt",
+                "SELECT 1", List.of());
+    }
+
+    // Respuesta de la API con un error (sin marca ni formato).
+    private static AnalisisConsulta conError(ErrorDdl error, String marca) {
+        return new AnalisisConsulta(false, List.of(error), "CONSULTA", null, null, marca, null, null, List.of());
     }
 
     @Test
@@ -106,24 +113,24 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Con su BBDD: se envía a la API y se muestra el resultado en la misma página.
     void analizaConSuBbdd() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia")).thenReturn(recibido("CONSULTA", "mia"));
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true)).thenReturn(recibido("CONSULTA", "mia"));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(status().isOk())
            .andExpect(model().attributeExists("resultado"))
-           .andExpect(content().string(containsString("SQL recibido (consulta) para «mia» (PostgreSQL 17.6).")));
+           .andExpect(content().string(containsString("SQL correcto (consulta, SelectStmt) para «mia» (PostgreSQL 17.6).")));
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Sin BBDD («Ninguna»): se envía null y solo habrá análisis estático. El tipo llega a la API.
     void sinBbddSoloAnalisisEstatico() throws Exception {
-        when(api.analizarConsulta("CALL p()", "PROCEDIMIENTO", null)).thenReturn(recibido("PROCEDIMIENTO", null));
+        when(api.analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true)).thenReturn(recibido("PROCEDIMIENTO", null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "CALL p()").param("tipo", "PROCEDIMIENTO").param("bbddDestino", ""))
            .andExpect(content().string(containsString(
-                   "SQL recibido (procedimiento) sin BBDD objetivo: solo análisis estático.")));
-        verify(api).analizarConsulta("CALL p()", "PROCEDIMIENTO", null);
+                   "SQL correcto (procedimiento, SelectStmt) sin BBDD objetivo: solo análisis estático.")));
+        verify(api).analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true);
     }
 
     @Test
@@ -137,28 +144,27 @@ class AnalisisTests {
                .andExpect(model().attributeHasFieldErrors("form", "bbddDestino"))
                .andExpect(content().string(containsString("Elige una de tus BBDD objetivo del módulo 1")));
         }
-        verify(api, never()).analizarConsulta(anyString(), anyString(), any());
+        verify(api, never()).analizarConsulta(anyString(), anyString(), any(), anyBoolean());
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Si la API rechaza la BBDD (por ejemplo, se ha borrado justo antes), se muestra su motivo.
     void erroresDeLaApiSeMuestran() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia")).thenReturn(new AnalisisConsulta(false,
-                List.of(new ErrorDdl("«mia» está en el registro, pero ya no existe en el servidor", null, null)),
-                "CONSULTA", null, null));
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true)).thenReturn(conError(
+                new ErrorDdl("«mia» está en el registro, pero ya no existe en el servidor", null, null), null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString("No se ha podido analizar")))
            .andExpect(content().string(containsString("ya no existe en el servidor")))
-           .andExpect(content().string(not(containsString("SQL recibido"))));
+           .andExpect(content().string(not(containsString("SQL correcto"))));
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // API parada al analizar: aviso, y el SQL escrito se conserva.
     void apiNoDisponibleAlAnalizar() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean()))
                 .thenThrow(new ApiNoDisponibleException("No se ha podido contactar con la API Python", null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 42").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -176,5 +182,56 @@ class AnalisisTests {
            .andExpect(status().isOk())
            .andExpect(model().attribute("bbdds", List.of()))
            .andExpect(content().string(containsString("No se han podido leer las BBDD objetivo")));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Parte 2: error de sintaxis con su posición y la línea marcada con «^».
+    void errorDeSintaxisConPosicionYMarca() throws Exception {
+        when(api.analizarConsulta("SELECT * FORM clientes", "CONSULTA", null, true)).thenReturn(conError(
+                new ErrorDdl("Error de sintaxis: syntax error at or near \"FORM\"", 1, 10),
+                "SELECT * FORM clientes\n         ^"));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "SELECT * FORM clientes").param("tipo", "CONSULTA").param("bbddDestino", ""))
+           .andExpect(content().string(containsString("Línea 1, columna 10: Error de sintaxis")))
+           .andExpect(content().string(containsString(">SELECT * FORM clientes\n         ^</pre>")))
+           .andExpect(content().string(containsString("-- El SQL formateado con pglast aparecerá aquí")));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Parte 2: el SQL formateado se muestra en su panel, escapado (el SQL puede llevar «<»).
+    void sqlFormateadoEscapado() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean())).thenReturn(new AnalisisConsulta(
+                true, List.of(), "CONSULTA", null, null, null, "SelectStmt", "SELECT '<b>negrita</b>'\nFROM t",
+                List.of()));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "select '<b>negrita</b>' from t").param("tipo", "CONSULTA"))
+           .andExpect(content().string(containsString("SELECT &#39;&lt;b&gt;negrita&lt;/b&gt;&#39;\nFROM t</pre>")))
+           .andExpect(content().string(not(containsString("<b>negrita</b>"))));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Parte 2: con la casilla «Formatear SQL» desmarcada se pide sin formato y se indica en el panel.
+    void sinFormatear() throws Exception {
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", null, false)).thenReturn(new AnalisisConsulta(true,
+                List.of(), "CONSULTA", null, null, null, "SelectStmt", null, List.of()));
+        // Una casilla desmarcada no se envía: solo su marca oculta «_formatear».
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("_formatear", "on"))
+           .andExpect(content().string(containsString("-- No se ha pedido formatear el SQL")));
+        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, false);
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Parte 2: los avisos que no impiden el análisis (por ejemplo, que no se haya podido formatear) se muestran.
+    void avisosDeLaApi() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean())).thenReturn(new AnalisisConsulta(
+                true, List.of(), "CONSULTA", null, null, null, "SelectStmt", null,
+                List.of("No se ha podido formatear el SQL (ValueError): se muestra tal cual")));
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA"))
+           .andExpect(content().string(containsString("No se ha podido formatear el SQL (ValueError)")));
     }
 }

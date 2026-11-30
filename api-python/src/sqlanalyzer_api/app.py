@@ -18,7 +18,7 @@ from .plano_datos import (FICHERO_DUMP, Conexion, analizar_bbdd, analizar_depend
                           formar_arboles, generar_prototipo, insertar_datos,
                           listar_registro, ordenar_arboles, parsear_ddl, probar_servidor, progreso_insercion,
                           restaurar_bbdd)
-from .plano_consultas import MAX_SQL, revisar_destino
+from .plano_consultas import MAX_SQL, parsear, revisar_destino
 
 app = FastAPI(title="SQL Analyzer API", version="0.1.0")
 
@@ -469,15 +469,17 @@ def descargar_dump(fichero: str, directorio: Path = Depends(dumps)) -> FileRespo
 
 # --- Módulo 2: plano de consultas ---
 
-# 
+# Formulario de la consulta
 class PeticionConsulta(BaseModel):
     sql: str = Field(min_length=1, max_length=MAX_SQL)
     # Lo que el usuario dice que es: una consulta o un procedimiento.
     tipo: Literal["CONSULTA", "PROCEDIMIENTO"] = "CONSULTA"
     # BBDD objetivo del módulo 1. None: solo análisis estático.
     bbdd: str | None = Field(default=None, max_length=63)
+    # Devolver el SQL formateado con pglast.
+    formatear: bool = True
 
-
+# Respuesta al formulario de la consulta.
 class RespuestaConsulta(BaseModel):
     valido: bool
     errores: list[ErrorDdlDto]
@@ -485,16 +487,29 @@ class RespuestaConsulta(BaseModel):
     bbdd: str | None = None
     # Versión de PostgreSQL del servidor de la BBDD objetivo.
     version: str | None = None
+    # Parte 2. Error de sintaxis: su línea con «^» debajo de la posición.
+    marca: str | None = None
+    # Tipo de sentencia según pglast (SelectStmt, UpdateStmt...) y el SQL formateado.
+    sentencia: str | None = None
+    formateado: str | None = None
+    # Avisos que no impiden el análisis (por ejemplo, que no se haya podido formatear).
+    avisos: list[str] = []
 
 
 @app.post("/analisis", response_model=RespuestaConsulta)
 def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexion)) -> RespuestaConsulta:
-    """Módulo 2, parte 1: recibe el SQL y comprueba la BBDD objetivo (registrada en el módulo 1 y existente).
+    """Módulo 2. Parte 2: ¿parsea con pglast? Si no, error de sintaxis (y no se conecta con la BBDD); si sí, el
+    SQL formateado. Parte 1: comprueba la BBDD objetivo (registrada en el módulo 1 y existente).
 
-    Las partes siguientes (parseo, análisis estático, EXPLAIN y recomendaciones) completan la respuesta."""
+    Las partes siguientes (análisis estático, EXPLAIN y recomendaciones) completan la respuesta."""
+    parseo = parsear(peticion.sql, peticion.formatear)
+    if not parseo.valido:
+        return RespuestaConsulta(valido=False, errores=_errores(parseo.errores), tipo=peticion.tipo,
+                                 marca=parseo.marca)
     destino = revisar_destino(peticion.bbdd, con)
     return RespuestaConsulta(valido=destino.valido, errores=_errores(destino.errores), tipo=peticion.tipo,
-                             bbdd=destino.bbdd, version=destino.version)
+                             bbdd=destino.bbdd, version=destino.version, sentencia=parseo.tipo,
+                             formateado=parseo.formateado, avisos=parseo.avisos)
 
 
 def _analizar_ddl(ddl: str):

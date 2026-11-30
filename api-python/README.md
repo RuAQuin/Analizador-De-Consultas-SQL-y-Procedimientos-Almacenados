@@ -59,7 +59,7 @@ uvicorn sqlanalyzer_api.app:app --reload
 | GET | `/bbdd/dumps/{fichero}` | Paso 8.1: descarga un dump |
 | POST | `/bbdd/servidor/probar` | Paso 9: prueba la conexión con el PostgreSQL de otro equipo de la red |
 | POST | `/bbdd/restaurar` | Paso 9: restaura el respaldo del paso 8 en el PostgreSQL de otro equipo |
-| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, parte 1: comprueba la BBDD objetivo) |
+| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 y 2: parseo con pglast, SQL formateado y BBDD objetivo) |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -386,22 +386,48 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 | Parte | Estado |
 |-------|--------|
 | 1. Entrada del SQL y BBDD objetivo | Hecho |
-| 2. ¿Parsea con pglast? → error de sintaxis; SQL formateado | Pendiente |
+| 2. ¿Parsea con pglast? → error de sintaxis; SQL formateado | Hecho |
 | 3. Análisis estático con pglast | Pendiente |
 | 4. ¿SELECT o DML? → solo análisis estático | Pendiente |
 | 5. Parámetros (`ParamRef`) → `EXPLAIN (GENERIC_PLAN)` | Pendiente |
 | 6. Valores (`A_Const`) → `EXPLAIN (ANALYZE, BUFFERS)` | Pendiente |
 | 7. Motor de reglas y recomendaciones | Pendiente |
 
-`POST /analisis` recibe `{"sql": "...", "tipo": "CONSULTA" | "PROCEDIMIENTO", "bbdd": "tienda" | null}` y
-responde 200 (422 si el SQL está vacío, pasa de 50 000 caracteres o el tipo no es uno de los dos):
+`POST /analisis` recibe `{"sql": "...", "tipo": "CONSULTA" | "PROCEDIMIENTO", "bbdd": "tienda" | null,
+"formatear": true}` y responde 200 (422 si el SQL está vacío, pasa de 50 000 caracteres o el tipo no es uno de
+los dos):
 
 ```json
-{"valido": true, "errores": [], "tipo": "CONSULTA", "bbdd": "tienda", "version": "17.11"}
+{"valido": true, "errores": [], "tipo": "CONSULTA", "bbdd": "tienda", "version": "17.11", "marca": null,
+ "sentencia": "SelectStmt", "formateado": "SELECT id
+FROM clientes
+WHERE id > 3", "avisos": []}
 ```
 
-Sin `bbdd` solo se podrá hacer el análisis estático y no se conecta al servidor. Con `bbdd`, la API comprueba
-(`plano_consultas/entrada.py`) que:
+**Parte 2, parseo** (`plano_consultas/parseo.py`). Es lo primero que se hace: con un error de sintaxis se
+responde sin conectar con el servidor.
+
+- Error de sintaxis con línea, columna y `marca` (la línea con `^` debajo de la posición):
+  ```json
+  {"valido": false, "errores": [{"mensaje": "Error de sintaxis: syntax error at or near \"FORM\"", "linea": 1, "columna": 10}],
+   "marca": "SELECT * FORM clientes
+         ^", ...}
+  ```
+  pglast descuadra la posición si antes del error hay tildes, `ñ` u otros caracteres de más de un byte; se
+  corrige repitiendo el parseo con esos caracteres cambiados por una letra ASCII (`posicion_error` en
+  `plano_datos/ddl.py`, que usa también el paso 1 del módulo 1). En `syntax error at end of input` pglast no da la
+  posición: se señala el final del texto.
+- **Una sola sentencia** cada vez (EXPLAIN analiza una sentencia): si hay más, se señala dónde empieza la segunda.
+  Un texto con solo comentarios o `;` es un error.
+- Funciones, procedimientos y bloques `DO`: pglast solo valida la cabecera, así que el cuerpo se valida aparte, con
+  el parser de PL/pgSQL o con el de SQL (`LANGUAGE sql`). El de PL/pgSQL no da la posición: se busca en el cuerpo
+  la palabra del mensaje (`at or near "UPDTE"`) y, si aparece una sola vez, esa es la posición; si aparece más, el
+  error queda sin posición.
+- `formateado`: `prettify` de pglast conservando los comentarios. Si el formateador no admite alguna construcción,
+  no es un error: se devuelve sin formato y con un aviso en `avisos`.
+
+**Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
+no se conecta al servidor. Con `bbdd`, la API comprueba que:
 
 - tenga un nombre válido y no sea una BBDD reservada (`postgres`, `template0`, `template1`, el repositorio);
 - esté en el registro de BBDD objetivo **del servidor de la aplicación** (paso 8). Las copias restauradas en otros

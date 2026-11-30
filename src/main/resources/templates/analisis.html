@@ -59,12 +59,18 @@
         <section class="panel" id="resultado" th:if="${resultado != null}">
             <h2 class="panel-title">Resultado</h2>
             <div th:replace="~{fragments/layout :: errores('No se ha podido analizar', ${erroresAnalisis})}"></div>
+            <!-- Error de sintaxis: la línea con «^» debajo de la posición. -->
+            <pre class="code-block" th:if="${resultado.marca != null}" th:text="${resultado.marca}">SELECT * FORM clientes
+         ^</pre>
             <p th:if="${resultado.valido and resultado.bbdd != null}"
-               th:text="|SQL recibido (${resultado.tipo == 'PROCEDIMIENTO' ? 'procedimiento' : 'consulta'}) para «${resultado.bbdd}» (PostgreSQL ${resultado.version}).|">
-                SQL recibido (consulta) para «tienda» (PostgreSQL 17).</p>
+               th:text="|SQL correcto (${resultado.tipo == 'PROCEDIMIENTO' ? 'procedimiento' : 'consulta'}, ${resultado.sentencia}) para «${resultado.bbdd}» (PostgreSQL ${resultado.version}).|">
+                SQL correcto (consulta, SelectStmt) para «tienda» (PostgreSQL 17).</p>
             <p th:if="${resultado.valido and resultado.bbdd == null}"
-               th:text="|SQL recibido (${resultado.tipo == 'PROCEDIMIENTO' ? 'procedimiento' : 'consulta'}) sin BBDD objetivo: solo análisis estático.|">
-                SQL recibido (consulta) sin BBDD objetivo: solo análisis estático.</p>
+               th:text="|SQL correcto (${resultado.tipo == 'PROCEDIMIENTO' ? 'procedimiento' : 'consulta'}, ${resultado.sentencia}) sin BBDD objetivo: solo análisis estático.|">
+                SQL correcto (consulta, SelectStmt) sin BBDD objetivo: solo análisis estático.</p>
+            <ul class="lista-avisos muted" th:if="${resultado.avisos != null and !#lists.isEmpty(resultado.avisos)}">
+                <li th:each="a : ${resultado.avisos}" th:text="${a}">aviso</li>
+            </ul>
         </section>
 
         <section class="grid-2 results">
@@ -78,7 +84,10 @@
             </article>
             <article class="panel">
                 <h2 class="panel-title">SQL formateado</h2>
-                <pre class="code-block empty-code">-- El SQL formateado con pglast aparecerá aquí</pre>
+                <pre class="code-block" th:if="${resultado != null and resultado.formateado != null}"
+                     th:text="${resultado.formateado}">SELECT 1</pre>
+                <pre class="code-block empty-code" th:if="${resultado == null or resultado.formateado == null}"
+                     th:text="${resultado != null and resultado.valido and !form.formatear} ? '-- No se ha pedido formatear el SQL' : '-- El SQL formateado con pglast aparecerá aquí'">-- El SQL formateado con pglast aparecerá aquí</pre>
             </article>
             <article class="panel">
                 <h2 class="panel-title">Recomendaciones</h2>

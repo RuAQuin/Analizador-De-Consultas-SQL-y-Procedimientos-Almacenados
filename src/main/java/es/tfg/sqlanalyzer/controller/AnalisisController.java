@@ -80,7 +80,8 @@ public class AnalisisController {
 
         try {
             // Llama a la API para analizar la consulta o procedimiento SQL con la BBDD objetivo elegida.
-            AnalisisConsulta analisis = api.analizarConsulta(form.getSql(), form.getTipo().name(), bbdd);
+            AnalisisConsulta analisis = api.analizarConsulta(form.getSql(), form.getTipo().name(), bbdd,
+                    form.isFormatear());
             model.addAttribute("resultado", analisis);
             model.addAttribute("erroresAnalisis", analisis.errores().stream().map(ErrorDdl::descripcion).toList());
         } catch (ApiNoDisponibleException e) {

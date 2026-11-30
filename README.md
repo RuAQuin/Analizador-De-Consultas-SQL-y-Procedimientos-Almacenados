@@ -6,7 +6,7 @@ Burgos). Tiene tres módulos:
 | Módulo | Qué hace | Estado |
 |--------|----------|--------|
 | 1. Generación de BBDD | A partir de un DDL y del número de filas de cada tabla, crea la BBDD en PostgreSQL, la llena de datos, la analiza (ANALYZE), la exporta con `pg_dump` y la registra como BBDD objetivo. Opcionalmente, la restaura en el PostgreSQL de otro equipo | Hecho |
-| 2. Análisis de consultas | Análisis estático con pglast, EXPLAIN, formato SQL y recomendaciones | En curso: parte 1 (SQL y BBDD objetivo) |
+| 2. Análisis de consultas | Análisis estático con pglast, EXPLAIN, formato SQL y recomendaciones | En curso: partes 1 (SQL y BBDD objetivo) y 2 (error de sintaxis y SQL formateado) |
 | 3. Logs JPA/Hibernate | Cargar un `.txt` de logs, extraer las consultas y analizarlas | Pendiente (solo la subida del fichero) |
 
 ## Arquitectura
@@ -129,7 +129,7 @@ independiente del fichero `./data/sqlanalyzer`.
 | `BbddTests` | Pasos 1 a 8 del módulo 1: validación del DDL, prototipo, creación, inserción, ANALYZE, exportación, registro y descarga de dumps |
 | `ServidorTests` | Paso 9: probar conexión, restaurar y recordar la contraseña solo en la sesión |
 | `FilasPorDefectoTests` | Filas que se proponen por defecto en el paso 3 |
-| `AnalisisTests` | Módulo 2, parte 1: BBDD objetivo que ve cada rol, rechazo de BBDD ajenas, resultado y errores de la API |
+| `AnalisisTests` | Módulo 2: BBDD objetivo que ve cada rol, rechazo de BBDD ajenas, errores de sintaxis con su marca, SQL formateado (escapado) y errores de la API |
 | `RolesTests` | Qué ve y qué puede hacer cada rol (paso 9, registro, dumps, progreso de la carga) |
 | `SecurityTests` | Redirección a login, credenciales, permisos, CSRF, validación de formularios y subida de logs |
 | `UsuarioTests` | Registro público, gestión de usuarios y propietarios de las BBDD al renombrar o eliminar |
