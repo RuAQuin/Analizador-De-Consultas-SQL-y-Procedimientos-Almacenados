@@ -34,8 +34,11 @@ def analizar(cuerpo, con=SIN_SERVIDOR):
 def test_sin_bbdd_no_hace_falta_el_servidor():
     r = analizar({"sql": "SELECT 1", "tipo": "CONSULTA"})
     assert r.status_code == 200
-    assert r.json() == {"valido": True, "errores": [], "tipo": "CONSULTA", "bbdd": None, "version": None,
-                        "marca": None, "sentencia": "SelectStmt", "formateado": "SELECT 1", "avisos": []}
+    respuesta = r.json()
+    assert respuesta.pop("fingerprint")
+    assert respuesta == {"valido": True, "errores": [], "tipo": "CONSULTA", "bbdd": None, "version": None,
+                         "marca": None, "sentencia": "SelectStmt", "formateado": "SELECT 1", "avisos": [],
+                         "tablas": [], "hallazgos": []}
 
 
 def test_bbdd_vacia_es_sin_bbdd():

@@ -71,12 +71,38 @@
             <ul class="lista-avisos muted" th:if="${resultado.avisos != null and !#lists.isEmpty(resultado.avisos)}">
                 <li th:each="a : ${resultado.avisos}" th:text="${a}">aviso</li>
             </ul>
+            <!-- Parte 3: tablas que usa y huella de la consulta (igual aunque cambien los valores). -->
+            <dl class="resumen" th:if="${resultado.fingerprint != null}">
+                <dt>Tablas</dt>
+                <dd class="code" th:text="${#lists.isEmpty(resultado.tablas)} ? '—' : ${#strings.listJoin(resultado.tablas, ', ')}">clientes, pedidos</dd>
+                <dt>Fingerprint</dt>
+                <dd class="code" th:text="${resultado.fingerprint}">a92b7441ab59fa7b</dd>
+            </dl>
         </section>
 
         <section class="grid-2 results">
             <article class="panel">
                 <h2 class="panel-title">Malas prácticas detectadas</h2>
-                <div class="empty">Sin resultados todavía.</div>
+                <!-- Parte 3: hallazgos del análisis estático, de más grave a menos. -->
+                <div th:if="${resultado != null and resultado.hallazgos != null and !#lists.isEmpty(resultado.hallazgos)}">
+                    <div class="hallazgo" th:each="h : ${resultado.hallazgos}">
+                        <p class="hallazgo-titulo">
+                            <span class="etiqueta" th:classappend="|etiqueta-${#strings.toLowerCase(h.gravedad)}|"
+                                  th:text="${h.gravedad == 'GRAVE' ? 'Grave' : (h.gravedad == 'AVISO' ? 'Aviso' : 'Info')}">Aviso</span>
+                            <span th:text="${h.mensaje}">SELECT *: se leen todas las columnas</span>
+                        </p>
+                        <p class="muted" th:if="${h.marca != null}" th:text="|${h.posicion()}:|">Línea 1, columna 8:</p>
+                        <pre class="code-block" th:if="${h.marca != null}" th:text="${h.marca}">select * from clientes
+       ^</pre>
+                        <p class="muted" th:text="|→ ${h.recomendacion}|">→ Escribe solo las columnas que necesitas</p>
+                    </div>
+                </div>
+                <div class="empty" th:if="${resultado != null and resultado.hallazgos != null and #lists.isEmpty(resultado.hallazgos)}">
+                    No se han detectado malas prácticas estructurales.</div>
+                <div class="empty" th:if="${resultado != null and resultado.valido and resultado.hallazgos == null}">
+                    No se ha pedido el análisis estático.</div>
+                <div class="empty" th:if="${resultado == null or (!resultado.valido and resultado.hallazgos == null)}">
+                    Sin resultados todavía.</div>
             </article>
             <article class="panel">
                 <h2 class="panel-title">Explain Plan</h2>

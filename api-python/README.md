@@ -59,7 +59,7 @@ uvicorn sqlanalyzer_api.app:app --reload
 | GET | `/bbdd/dumps/{fichero}` | Paso 8.1: descarga un dump |
 | POST | `/bbdd/servidor/probar` | Paso 9: prueba la conexión con el PostgreSQL de otro equipo de la red |
 | POST | `/bbdd/restaurar` | Paso 9: restaura el respaldo del paso 8 en el PostgreSQL de otro equipo |
-| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 y 2: parseo con pglast, SQL formateado y BBDD objetivo) |
+| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 3: parseo con pglast, SQL formateado, análisis estático y BBDD objetivo) |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -387,21 +387,23 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 |-------|--------|
 | 1. Entrada del SQL y BBDD objetivo | Hecho |
 | 2. ¿Parsea con pglast? → error de sintaxis; SQL formateado | Hecho |
-| 3. Análisis estático con pglast | Pendiente |
+| 3. Análisis estático con pglast | Hecho |
 | 4. ¿SELECT o DML? → solo análisis estático | Pendiente |
 | 5. Parámetros (`ParamRef`) → `EXPLAIN (GENERIC_PLAN)` | Pendiente |
 | 6. Valores (`A_Const`) → `EXPLAIN (ANALYZE, BUFFERS)` | Pendiente |
 | 7. Motor de reglas y recomendaciones | Pendiente |
 
 `POST /analisis` recibe `{"sql": "...", "tipo": "CONSULTA" | "PROCEDIMIENTO", "bbdd": "tienda" | null,
-"formatear": true}` y responde 200 (422 si el SQL está vacío, pasa de 50 000 caracteres o el tipo no es uno de
-los dos):
+"estatico": true, "formatear": true}` y responde 200 (422 si el SQL está vacío, pasa de 50 000 caracteres o el
+tipo no es uno de los dos):
 
 ```json
 {"valido": true, "errores": [], "tipo": "CONSULTA", "bbdd": "tienda", "version": "17.11", "marca": null,
- "sentencia": "SelectStmt", "formateado": "SELECT id
-FROM clientes
-WHERE id > 3", "avisos": []}
+ "sentencia": "SelectStmt", "formateado": "SELECT *\nFROM clientes\nWHERE upper(nombre) = 'ANA'", "avisos": [],
+ "fingerprint": "3b4fe9769977f83c", "tablas": ["clientes"],
+ "hallazgos": [{"codigo": "SELECT_ASTERISCO", "gravedad": "AVISO", "mensaje": "SELECT *: ...",
+                "recomendacion": "Escribe solo las columnas que necesitas...", "linea": 1, "columna": 8,
+                "marca": "select * from clientes where upper(nombre) = 'ANA'\n       ^"}, ...]}
 ```
 
 **Parte 2, parseo** (`plano_consultas/parseo.py`). Es lo primero que se hace: con un error de sintaxis se
@@ -410,8 +412,7 @@ responde sin conectar con el servidor.
 - Error de sintaxis con línea, columna y `marca` (la línea con `^` debajo de la posición):
   ```json
   {"valido": false, "errores": [{"mensaje": "Error de sintaxis: syntax error at or near \"FORM\"", "linea": 1, "columna": 10}],
-   "marca": "SELECT * FORM clientes
-         ^", ...}
+   "marca": "SELECT * FORM clientes\n         ^", ...}
   ```
   pglast descuadra la posición si antes del error hay tildes, `ñ` u otros caracteres de más de un byte; se
   corrige repitiendo el parseo con esos caracteres cambiados por una letra ASCII (`posicion_error` en
@@ -425,6 +426,34 @@ responde sin conectar con el servidor.
   error queda sin posición.
 - `formateado`: `prettify` de pglast conservando los comentarios. Si el formateador no admite alguna construcción,
   no es un error: se devuelve sin formato y con un aviso en `avisos`.
+
+**Parte 3, análisis estático** (`plano_consultas/estatico.py`). pglast actúa sin tocar la BBDD: decide la forma de
+la consulta y busca malas prácticas **estructurales**. No sabe si la consulta es lenta ni si faltan índices (eso lo
+confirmará EXPLAIN), así que cada hallazgo es una sospecha con su recomendación, y decide el usuario.
+
+- `fingerprint`: huella de la forma de la consulta, igual aunque cambien los valores (`id = 1`, `id = 99` e
+  `id = $1` dan la misma). Para agrupar consultas repetidas (módulo 3) y el repositorio de análisis.
+- `tablas`: las que usa la consulta, sin repetir y sin los nombres de las CTE de su `WITH`.
+- `hallazgos`: de más grave a menos y, a igual gravedad, en el orden del texto; `null` si `"estatico": false`.
+  Cada uno con su línea, columna y `marca` si se sabe dónde está:
+
+| Código | Gravedad | Cuándo |
+|--------|----------|--------|
+| `SIN_WHERE` | GRAVE | `UPDATE` o `DELETE` sin `WHERE` |
+| `PRODUCTO_CARTESIANO` | GRAVE | `FROM a, b` sin `WHERE` |
+| `SELECT_ASTERISCO` | AVISO | `SELECT *` o `t.*` (no `count(*)`) |
+| `FUNCION_EN_COLUMNA` | AVISO / INFO | `upper`/`lower` (AVISO) u otra función (INFO) sobre una columna en una condición (`WHERE`, `ON`, `HAVING`) |
+| `FUNCION_EN_FECHA` | AVISO | `date_trunc`, `extract`, `to_char`... sobre una columna en una condición |
+| `CONVERSION_EN_COLUMNA` | AVISO | `columna::tipo` en una condición |
+| `NOT_IN_SUBCONSULTA` | AVISO | `NOT IN (SELECT ...)` |
+| `LIKE_COMODIN_INICIAL` | AVISO | `LIKE`/`ILIKE` con un patrón que empieza por `%` o `_` |
+| `OFFSET_GRANDE` | AVISO | `OFFSET` de 1 000 o más |
+| `ORDER_BY_POSICION` | INFO | `ORDER BY 2` |
+| `INSERT_SIN_COLUMNAS` | INFO | `INSERT` sin lista de columnas |
+
+pglast no guarda la posición de las constantes, así que la de `ORDER BY 2` y `OFFSET 5000` se busca en el texto
+(si aparece una sola vez). Las reglas se aplican también dentro de las subconsultas. Del cuerpo de las funciones y
+procedimientos todavía no se analizan las sentencias.
 
 **Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
 no se conecta al servidor. Con `bbdd`, la API comprueba que:

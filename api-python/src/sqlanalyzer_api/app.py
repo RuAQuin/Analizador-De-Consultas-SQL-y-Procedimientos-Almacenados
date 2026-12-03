@@ -18,7 +18,8 @@ from .plano_datos import (FICHERO_DUMP, Conexion, analizar_bbdd, analizar_depend
                           formar_arboles, generar_prototipo, insertar_datos,
                           listar_registro, ordenar_arboles, parsear_ddl, probar_servidor, progreso_insercion,
                           restaurar_bbdd)
-from .plano_consultas import MAX_SQL, parsear, revisar_destino
+from .plano_consultas import MAX_SQL, analizar_estatico, marca_error, parsear, revisar_destino
+from .plano_datos.ddl import linea_columna
 
 app = FastAPI(title="SQL Analyzer API", version="0.1.0")
 
@@ -478,8 +479,23 @@ class PeticionConsulta(BaseModel):
     bbdd: str | None = Field(default=None, max_length=63)
     # Devolver el SQL formateado con pglast.
     formatear: bool = True
+    # Hacer el análisis estático con pglast (parte 3).
+    estatico: bool = True
 
-# Respuesta al formulario de la consulta.
+
+# Mala práctica estructural detectada por el análisis estático (parte 3).
+class HallazgoDto(BaseModel):
+    codigo: str
+    # GRAVE, AVISO o INFO.
+    gravedad: str
+    mensaje: str
+    recomendacion: str
+    # Dónde está, si se sabe: línea, columna y la línea con «^» debajo.
+    linea: int | None = None
+    columna: int | None = None
+    marca: str | None = None
+
+# Resultado del análisis.
 class RespuestaConsulta(BaseModel):
     valido: bool
     errores: list[ErrorDdlDto]
@@ -494,22 +510,47 @@ class RespuestaConsulta(BaseModel):
     formateado: str | None = None
     # Avisos que no impiden el análisis (por ejemplo, que no se haya podido formatear).
     avisos: list[str] = []
+    # Parte 3. Huella de la forma de la consulta (igual aunque cambien los valores) y tablas que usa.
+    fingerprint: str | None = None
+    tablas: list[str] = []
+    # Malas prácticas, de más grave a menos. None si no se ha pedido el análisis estático.
+    hallazgos: list[HallazgoDto] | None = None
 
 
 @app.post("/analisis", response_model=RespuestaConsulta)
 def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexion)) -> RespuestaConsulta:
     """Módulo 2. Parte 2: ¿parsea con pglast? Si no, error de sintaxis (y no se conecta con la BBDD); si sí, el
-    SQL formateado. Parte 1: comprueba la BBDD objetivo (registrada en el módulo 1 y existente).
+    SQL formateado. Parte 3: análisis estático (fingerprint, tablas y malas prácticas), sin tocar la BBDD.
+    Parte 1: comprueba la BBDD objetivo (registrada en el módulo 1 y existente).
 
-    Las partes siguientes (análisis estático, EXPLAIN y recomendaciones) completan la respuesta."""
+    Las partes siguientes (EXPLAIN y recomendaciones) completan la respuesta."""
+    # Parseo de la petición
     parseo = parsear(peticion.sql, peticion.formatear)
     if not parseo.valido:
         return RespuestaConsulta(valido=False, errores=_errores(parseo.errores), tipo=peticion.tipo,
                                  marca=parseo.marca)
+    # Análisis estático.
+    estatico = analizar_estatico(peticion.sql, parseo.sentencia)
+    # Hallazgos encontrados.
+    hallazgos = [_hallazgo(peticion.sql, h) for h in estatico.hallazgos] if peticion.estatico else None
+    # BBDD objetivo.
     destino = revisar_destino(peticion.bbdd, con)
+    # Resultado del análisis.
     return RespuestaConsulta(valido=destino.valido, errores=_errores(destino.errores), tipo=peticion.tipo,
                              bbdd=destino.bbdd, version=destino.version, sentencia=parseo.tipo,
-                             formateado=parseo.formateado, avisos=parseo.avisos)
+                             formateado=parseo.formateado, avisos=parseo.avisos, fingerprint=estatico.fingerprint,
+                             tablas=estatico.tablas, hallazgos=hallazgos)
+
+
+def _hallazgo(sql: str, h) -> HallazgoDto:
+    """Hallazgo con su línea, columna y marca si se conoce la posición."""
+    # No se sabe dónde está la mala práctica.
+    if h.posicion is None:
+        return HallazgoDto(codigo=h.codigo, gravedad=h.gravedad, mensaje=h.mensaje, recomendacion=h.recomendacion)
+    # Se sabe dónde está la mala práctica.
+    linea, columna = linea_columna(sql, h.posicion)
+    return HallazgoDto(codigo=h.codigo, gravedad=h.gravedad, mensaje=h.mensaje, recomendacion=h.recomendacion,
+                       linea=linea, columna=columna, marca=marca_error(sql, h.posicion))
 
 
 def _analizar_ddl(ddl: str):

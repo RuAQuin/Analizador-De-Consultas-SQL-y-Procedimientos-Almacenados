@@ -6,6 +6,7 @@ import java.util.List;
 /**
  * Respuesta de la API al análisis de una consulta o procedimiento (módulo 2).
  * Parte 1: la BBDD objetivo comprobada. Parte 2: el parseo con pglast (error de sintaxis o SQL formateado).
+ * Parte 3: el análisis estático (fingerprint, tablas y malas prácticas).
  * Si no es válida, errores dice por qué (error de sintaxis, BBDD que no es del módulo 1...).
  */
 public record AnalisisConsulta(boolean valido,
@@ -23,5 +24,11 @@ public record AnalisisConsulta(boolean valido,
                                // SQL formateado por pglast; null si no se ha pedido o no se ha podido formatear.
                                String formateado,
                                // Avisos que no impiden el análisis (por ejemplo, que no se haya podido formatear).
-                               List<String> avisos) implements Serializable {
+                               List<String> avisos,
+                               // Huella de la forma de la consulta: igual aunque cambien los valores.
+                               String fingerprint,
+                               // Tablas que usa la consulta.
+                               List<String> tablas,
+                               // Malas prácticas, de más grave a menos; null si no se ha pedido el análisis estático.
+                               List<Hallazgo> hallazgos) implements Serializable {
 }

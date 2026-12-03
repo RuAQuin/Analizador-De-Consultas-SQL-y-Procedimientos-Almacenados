@@ -6,5 +6,7 @@ las crea ni las modifica.
 
 from .entrada import MAX_SQL, Destino, revisar_destino
 from .parseo import Parseo, marca_error, parsear
+from .estatico import Estatico, Hallazgo, analizar_estatico
 
-__all__ = ["MAX_SQL", "Destino", "Parseo", "marca_error", "parsear", "revisar_destino"]
+__all__ = ["MAX_SQL", "Destino", "Estatico", "Hallazgo", "Parseo", "analizar_estatico", "marca_error", "parsear",
+           "revisar_destino"]
