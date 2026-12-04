@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * Respuesta de la API al análisis de una consulta o procedimiento (módulo 2).
  * Parte 1: la BBDD objetivo comprobada. Parte 2: el parseo con pglast (error de sintaxis o SQL formateado).
- * Parte 3: el análisis estático (fingerprint, tablas y malas prácticas).
+ * Parte 3: el análisis estático (fingerprint, tablas y malas prácticas). Parte 4: ¿SELECT o DML? (si se hará EXPLAIN).
  * Si no es válida, errores dice por qué (error de sintaxis, BBDD que no es del módulo 1...).
  */
 public record AnalisisConsulta(boolean valido,
@@ -30,5 +30,10 @@ public record AnalisisConsulta(boolean valido,
                                // Tablas que usa la consulta.
                                List<String> tablas,
                                // Malas prácticas, de más grave a menos; null si no se ha pedido el análisis estático.
-                               List<Hallazgo> hallazgos) implements Serializable {
+                               List<Hallazgo> hallazgos,
+                               // Parte 4. ¿SELECT o DML? Categoría (DQL, DML, DDL, DCL, TCL o Utilidad).
+                               String categoria,
+                               // Si se hará EXPLAIN (DQL o DML con BBDD objetivo) y por qué.
+                               boolean explain,
+                               String motivo) implements Serializable {
 }

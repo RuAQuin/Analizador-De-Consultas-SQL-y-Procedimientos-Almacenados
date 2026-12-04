@@ -18,7 +18,8 @@ from .plano_datos import (FICHERO_DUMP, Conexion, analizar_bbdd, analizar_depend
                           formar_arboles, generar_prototipo, insertar_datos,
                           listar_registro, ordenar_arboles, parsear_ddl, probar_servidor, progreso_insercion,
                           restaurar_bbdd)
-from .plano_consultas import MAX_SQL, analizar_estatico, marca_error, parsear, revisar_destino
+from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar, marca_error, parsear,
+                              revisar_destino)
 from .plano_datos.ddl import linea_columna
 
 app = FastAPI(title="SQL Analyzer API", version="0.1.0")
@@ -505,23 +506,32 @@ class RespuestaConsulta(BaseModel):
     version: str | None = None
     # Parte 2. Error de sintaxis: su línea con «^» debajo de la posición.
     marca: str | None = None
-    # Tipo de sentencia según pglast (SelectStmt, UpdateStmt...) y el SQL formateado.
+    # Tipo de sentencia según pglast (SelectStmt, UpdateStmt...).
     sentencia: str | None = None
+    # SQL formateado.
     formateado: str | None = None
     # Avisos que no impiden el análisis (por ejemplo, que no se haya podido formatear).
     avisos: list[str] = []
-    # Parte 3. Huella de la forma de la consulta (igual aunque cambien los valores) y tablas que usa.
+    # Parte 3. Huella de la forma de la consulta (igual aunque cambien los valores).
     fingerprint: str | None = None
+    # Tablas que usa.
     tablas: list[str] = []
     # Malas prácticas, de más grave a menos. None si no se ha pedido el análisis estático.
     hallazgos: list[HallazgoDto] | None = None
+    # Parte 4. ¿SELECT o DML? Categoría (DQL, DML, DDL, DCL, TCL o Utilidad).
+    categoria: str | None = None
+    # Si se hará EXPLAIN
+    explain: bool = False
+    # Por qué.
+    motivo: str | None = None
 
 
 @app.post("/analisis", response_model=RespuestaConsulta)
 def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexion)) -> RespuestaConsulta:
     """Módulo 2. Parte 2: ¿parsea con pglast? Si no, error de sintaxis (y no se conecta con la BBDD); si sí, el
     SQL formateado. Parte 3: análisis estático (fingerprint, tablas y malas prácticas), sin tocar la BBDD.
-    Parte 1: comprueba la BBDD objetivo (registrada en el módulo 1 y existente).
+    Parte 1: comprueba la BBDD objetivo (registrada en el módulo 1 y existente). Parte 4: ¿SELECT o DML? Si lo es
+    y hay BBDD objetivo, se hará EXPLAIN; si no, solo análisis estático.
 
     Las partes siguientes (EXPLAIN y recomendaciones) completan la respuesta."""
     # Parseo de la petición
@@ -535,11 +545,18 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     hallazgos = [_hallazgo(peticion.sql, h) for h in estatico.hallazgos] if peticion.estatico else None
     # BBDD objetivo.
     destino = revisar_destino(peticion.bbdd, con)
+    # ¿SELECT o DML? Con la BBDD comprobada: si no es válida, no hay dónde ejecutar EXPLAIN.
+    clasificacion = clasificar(parseo.sentencia.stmt, destino.bbdd)
+    # Aviso si el tipo elegido (consulta o procedimiento) no coincide con la sentencia.
+    aviso = aviso_tipo(parseo.sentencia.stmt, peticion.tipo)
+    # Se añade el aviso de error de tipo.
+    avisos = parseo.avisos + ([aviso] if aviso else [])
     # Resultado del análisis.
     return RespuestaConsulta(valido=destino.valido, errores=_errores(destino.errores), tipo=peticion.tipo,
                              bbdd=destino.bbdd, version=destino.version, sentencia=parseo.tipo,
-                             formateado=parseo.formateado, avisos=parseo.avisos, fingerprint=estatico.fingerprint,
-                             tablas=estatico.tablas, hallazgos=hallazgos)
+                             formateado=parseo.formateado, avisos=avisos, fingerprint=estatico.fingerprint,
+                             tablas=estatico.tablas, hallazgos=hallazgos, categoria=clasificacion.categoria,
+                             explain=clasificacion.explain, motivo=clasificacion.motivo)
 
 
 def _hallazgo(sql: str, h) -> HallazgoDto:

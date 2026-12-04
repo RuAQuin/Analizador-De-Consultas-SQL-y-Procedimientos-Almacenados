@@ -68,6 +68,12 @@
             <p th:if="${resultado.valido and resultado.bbdd == null}"
                th:text="|SQL correcto (${resultado.tipo == 'PROCEDIMIENTO' ? 'procedimiento' : 'consulta'}, ${resultado.sentencia}) sin BBDD objetivo: solo análisis estático.|">
                 SQL correcto (consulta, SelectStmt) sin BBDD objetivo: solo análisis estático.</p>
+            <!-- Parte 4: ¿SELECT o DML? Si se hará EXPLAIN o solo análisis estático, y por qué. -->
+            <p class="clasificacion" th:if="${resultado.categoria != null}">
+                <span class="etiqueta" th:classappend="${resultado.explain} ? '' : 'etiqueta-info'"
+                      th:text="${resultado.explain} ? 'EXPLAIN' : 'Solo análisis estático'">EXPLAIN</span>
+                <span th:text="${resultado.motivo}">DQL: admite EXPLAIN; se analizará su plan de ejecución en «tienda»</span>
+            </p>
             <ul class="lista-avisos muted" th:if="${resultado.avisos != null and !#lists.isEmpty(resultado.avisos)}">
                 <li th:each="a : ${resultado.avisos}" th:text="${a}">aviso</li>
             </ul>
@@ -106,7 +112,11 @@
             </article>
             <article class="panel">
                 <h2 class="panel-title">Explain Plan</h2>
-                <div class="empty">Sin resultados todavía.</div>
+                <!-- Parte 4: se dice si habrá plan de ejecución (partes 5 y 6) o por qué no. -->
+                <div class="empty" th:if="${resultado != null and resultado.categoria != null}"
+                     th:text="${resultado.explain} ? 'Admite EXPLAIN: el plan de ejecución aparecerá aquí.' : ${resultado.motivo}">
+                    Admite EXPLAIN: el plan de ejecución aparecerá aquí.</div>
+                <div class="empty" th:if="${resultado == null or resultado.categoria == null}">Sin resultados todavía.</div>
             </article>
             <article class="panel">
                 <h2 class="panel-title">SQL formateado</h2>

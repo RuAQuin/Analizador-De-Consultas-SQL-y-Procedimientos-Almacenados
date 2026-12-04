@@ -67,12 +67,15 @@ class AnalisisTests {
 
     private static AnalisisConsulta recibido(String tipo, String bbdd) {
         return new AnalisisConsulta(true, List.of(), tipo, bbdd, bbdd == null ? null : "17.6", null, "SelectStmt",
-                "SELECT 1", List.of(), "a92b7441ab59fa7b", List.of("a"), List.of());
+                "SELECT 1", List.of(), "a92b7441ab59fa7b", List.of("a"), List.of(), "DQL", bbdd != null,
+                bbdd != null ? "DQL: admite EXPLAIN; se analizará su plan de ejecución en «" + bbdd + "»"
+                        : "DQL: admitiría EXPLAIN, pero no hay BBDD objetivo donde ejecutarlo: solo análisis estático");
     }
 
     // Respuesta de la API con un error (sin marca ni formato).
     private static AnalisisConsulta conError(ErrorDdl error, String marca) {
-        return new AnalisisConsulta(false, List.of(error), "CONSULTA", null, null, marca, null, null, List.of(), null, List.of(), null);
+        return new AnalisisConsulta(false, List.of(error), "CONSULTA", null, null, marca, null, null, List.of(), null, List.of(), null,
+                null, false, null);
     }
 
     @Test
@@ -205,7 +208,7 @@ class AnalisisTests {
     void sqlFormateadoEscapado() throws Exception {
         when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
                 true, List.of(), "CONSULTA", null, null, null, "SelectStmt", "SELECT '<b>negrita</b>'\nFROM t",
-                List.of(), "fp", List.of("t"), List.of()));
+                List.of(), "fp", List.of("t"), List.of(), "DQL", false, "DQL: ..."));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select '<b>negrita</b>' from t").param("tipo", "CONSULTA"))
            .andExpect(content().string(containsString("SELECT &#39;&lt;b&gt;negrita&lt;/b&gt;&#39;\nFROM t</pre>")))
@@ -217,7 +220,8 @@ class AnalisisTests {
     // Parte 2: con la casilla «Formatear SQL» desmarcada se pide sin formato y se indica en el panel.
     void sinFormatear() throws Exception {
         when(api.analizarConsulta("SELECT 1", "CONSULTA", null, true, false)).thenReturn(new AnalisisConsulta(true,
-                List.of(), "CONSULTA", null, null, null, "SelectStmt", null, List.of(), "fp", List.of(), List.of()));
+                List.of(), "CONSULTA", null, null, null, "SelectStmt", null, List.of(), "fp", List.of(), List.of(),
+                "DQL", false, "DQL: ..."));
         // Una casilla desmarcada no se envía: solo su marca oculta «_formatear».
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("_formatear", "on"))
@@ -231,7 +235,8 @@ class AnalisisTests {
     void avisosDeLaApi() throws Exception {
         when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
                 true, List.of(), "CONSULTA", null, null, null, "SelectStmt", null,
-                List.of("No se ha podido formatear el SQL (ValueError): se muestra tal cual"), "fp", List.of(), List.of()));
+                List.of("No se ha podido formatear el SQL (ValueError): se muestra tal cual"), "fp", List.of(), List.of(), "DQL", false,
+                "DQL: ..."));
         mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA"))
            .andExpect(content().string(containsString("No se ha podido formatear el SQL (ValueError)")));
     }
@@ -239,7 +244,7 @@ class AnalisisTests {
     // Respuesta válida con los hallazgos indicados (null: no se ha pedido el análisis estático).
     private static AnalisisConsulta conHallazgos(List<Hallazgo> hallazgos) {
         return new AnalisisConsulta(true, List.of(), "CONSULTA", null, null, null, "UpdateStmt", null, List.of(),
-                "de8bf9cebe12d3ce", List.of("clientes", "pedidos"), hallazgos);
+                "de8bf9cebe12d3ce", List.of("clientes", "pedidos"), hallazgos, "DML", false, "DML: ...");
     }
 
     @Test
@@ -283,5 +288,33 @@ class AnalisisTests {
                 .param("_analisisEstatico", "on"))
            .andExpect(content().string(containsString("No se ha pedido el análisis estático.")));
         verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, false, true);
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Parte 4: un SELECT con BBDD objetivo admite EXPLAIN; se dice en Resultado y en el panel Explain Plan.
+    void selectConBbddAdmiteExplain() throws Exception {
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true)).thenReturn(recibido("CONSULTA", "mia"));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString(">EXPLAIN</span>")))
+           .andExpect(content().string(containsString("DQL: admite EXPLAIN; se analizará su plan de ejecución en «mia»")))
+           .andExpect(content().string(containsString("Admite EXPLAIN: el plan de ejecución aparecerá aquí.")));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Parte 4: un DDL (o un VACUUM...) se queda en el análisis estático; el panel Explain Plan dice por qué.
+    void ddlSoloAnalisisEstatico() throws Exception {
+        String motivo = "DDL: las sentencias de definición (CREATE, ALTER, DROP...) no tienen plan de ejecución:"
+                + " solo análisis estático";
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(
+                new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "IndexStmt", null, List.of(),
+                        "fp", List.of("clientes"), List.of(), "DDL", false, motivo));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "create index on clientes (nombre)").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString(">Solo análisis estático</span>")))
+           .andExpect(content().string(containsString(motivo)))
+           .andExpect(content().string(not(containsString("Admite EXPLAIN"))));
     }
 }

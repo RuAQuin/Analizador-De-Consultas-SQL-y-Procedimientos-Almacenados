@@ -59,7 +59,7 @@ uvicorn sqlanalyzer_api.app:app --reload
 | GET | `/bbdd/dumps/{fichero}` | Paso 8.1: descarga un dump |
 | POST | `/bbdd/servidor/probar` | Paso 9: prueba la conexión con el PostgreSQL de otro equipo de la red |
 | POST | `/bbdd/restaurar` | Paso 9: restaura el respaldo del paso 8 en el PostgreSQL de otro equipo |
-| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 3: parseo con pglast, SQL formateado, análisis estático y BBDD objetivo) |
+| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 4: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo y si admite EXPLAIN) |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -388,7 +388,7 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 | 1. Entrada del SQL y BBDD objetivo | Hecho |
 | 2. ¿Parsea con pglast? → error de sintaxis; SQL formateado | Hecho |
 | 3. Análisis estático con pglast | Hecho |
-| 4. ¿SELECT o DML? → solo análisis estático | Pendiente |
+| 4. ¿DQL o DML? → admite explain | Hecho |
 | 5. Parámetros (`ParamRef`) → `EXPLAIN (GENERIC_PLAN)` | Pendiente |
 | 6. Valores (`A_Const`) → `EXPLAIN (ANALYZE, BUFFERS)` | Pendiente |
 | 7. Motor de reglas y recomendaciones | Pendiente |
@@ -403,7 +403,8 @@ tipo no es uno de los dos):
  "fingerprint": "3b4fe9769977f83c", "tablas": ["clientes"],
  "hallazgos": [{"codigo": "SELECT_ASTERISCO", "gravedad": "AVISO", "mensaje": "SELECT *: ...",
                 "recomendacion": "Escribe solo las columnas que necesitas...", "linea": 1, "columna": 8,
-                "marca": "select * from clientes where upper(nombre) = 'ANA'\n       ^"}, ...]}
+                "marca": "select * from clientes where upper(nombre) = 'ANA'\n       ^"}, ...],
+ "categoria": "DQL", "explain": true, "motivo": "DQL: admite EXPLAIN; se analizará su plan de ejecución en «tienda»"}
 ```
 
 **Parte 2, parseo** (`plano_consultas/parseo.py`). Es lo primero que se hace: con un error de sintaxis se
@@ -454,6 +455,24 @@ confirmará EXPLAIN), así que cada hallazgo es una sospecha con su recomendaci�
 pglast no guarda la posición de las constantes, así que la de `ORDER BY 2` y `OFFSET 5000` se busca en el texto
 (si aparece una sola vez). Las reglas se aplican también dentro de las subconsultas. Del cuerpo de las funciones y
 procedimientos todavía no se analizan las sentencias.
+
+**Parte 4, ¿SELECT o DML?** (`plano_consultas/clasificacion.py`). Con el nodo de pglast (parte 2) se saca la
+categoría de la sentencia; solo las que tienen plan de ejecución admiten EXPLAIN:
+
+| Categoría | Sentencias | EXPLAIN |
+|-----------|------------|---------|
+| DQL | `SELECT`, `VALUES`, `WITH ... SELECT` | Sí |
+| DML | `INSERT`, `UPDATE`, `DELETE`, `MERGE` | Sí |
+| DDL | `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `CREATE INDEX`, `CREATE FUNCTION/PROCEDURE`, `SELECT ... INTO` (crea una tabla) | No |
+| DCL | `GRANT`, `REVOKE`, `CREATE/ALTER/DROP ROLE` | No |
+| TCL | `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` | No |
+| Utilidad | `VACUUM`, `ANALYZE`, `REINDEX`, `CALL`, `DO`, `SET`, `COPY`, `EXPLAIN`... | No |
+
+`explain` es `true` solo si es DQL o DML **y** hay BBDD objetivo válida; `motivo` dice por qué en cada caso (por
+ejemplo, *«DQL: admitiría EXPLAIN, pero no hay BBDD objetivo donde ejecutarlo: solo análisis estático»*). Si el tipo
+elegido (consulta o procedimiento) no coincide con la sentencia, se añade un aviso en `avisos`. Esta clasificación
+dice si una sentencia **admite** EXPLAIN, no si es seguro ejecutarla con EXPLAIN ANALYZE (una CTE con `DELETE` o
+`nextval()` tienen efectos): eso es de la parte 6.
 
 **Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
 no se conecta al servidor. Con `bbdd`, la API comprueba que:

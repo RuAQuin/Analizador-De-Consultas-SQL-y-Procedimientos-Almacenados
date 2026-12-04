@@ -38,7 +38,9 @@ def test_sin_bbdd_no_hace_falta_el_servidor():
     assert respuesta.pop("fingerprint")
     assert respuesta == {"valido": True, "errores": [], "tipo": "CONSULTA", "bbdd": None, "version": None,
                          "marca": None, "sentencia": "SelectStmt", "formateado": "SELECT 1", "avisos": [],
-                         "tablas": [], "hallazgos": []}
+                         "tablas": [], "hallazgos": [], "categoria": "DQL", "explain": False,
+                         "motivo": "DQL: admitiría EXPLAIN, pero no hay BBDD objetivo donde ejecutarlo: solo análisis "
+                                   "estático"}
 
 
 def test_bbdd_vacia_es_sin_bbdd():
