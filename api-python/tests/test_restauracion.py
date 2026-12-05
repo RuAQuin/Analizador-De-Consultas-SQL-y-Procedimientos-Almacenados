@@ -8,6 +8,7 @@ repositorio propio «test_repo_...» y un directorio de dumps propio, y lo borra
 """
 
 import dataclasses
+import hashlib
 import shutil
 import subprocess
 import uuid
@@ -51,6 +52,8 @@ def test_el_servidor_indicado_sustituye_host_puerto_y_usuario():
     assert destino.bd_mantenimiento == "postgres"
     # El repositorio de la aplicación sigue siendo un nombre reservado también en el otro servidor.
     assert destino.bd_repositorio == "sqlanalyzer_repositorio"
+    # Siempre cifrada: si el otro servidor no admite SSL, no se envía nada.
+    assert destino.sslmode == "require"
 
 
 def test_localhost_es_el_equipo_de_la_api_si_corre_en_docker(monkeypatch):
@@ -71,6 +74,8 @@ def test_pistas_de_los_errores_de_conexion():
     assert "contraseña" in pista_conexion(psycopg.OperationalError('password authentication failed for user "ana"'))
     assert "pg_hba.conf" in pista_conexion(psycopg.OperationalError('no pg_hba.conf entry for host "10.0.0.2"'))
     assert "listen_addresses" in pista_conexion(psycopg.OperationalError("Connection refused"))
+    assert "no admite conexiones cifradas" in pista_conexion(
+        psycopg.OperationalError("server does not support SSL, but SSL was required"))
     assert pista_conexion(psycopg.OperationalError("otra cosa")) == ""
 
 
@@ -106,12 +111,36 @@ def test_pg_restore_pasa_la_contrasena_por_el_entorno(tmp_path, monkeypatch):
 
     monkeypatch.setattr(restauracion.subprocess, "run", ejecutar)
     dump = tmp_path / "tienda_20261124_101500.dump"
-    restauracion._pg_restore(dump, Conexion(host="192.168.1.57", puerto=5432, usuario="ana", contrasena="secreta"))
+    restauracion._pg_restore(dump, Conexion(host="192.168.1.57", puerto=5432, usuario="ana", contrasena="secreta",
+                                            sslmode="require"))
     [(orden, entorno)] = llamadas
     assert orden == ["pg_restore", "-h", "192.168.1.57", "-p", "5432", "-U", "ana", "-d", "postgres", "--create",
                      "--no-owner", "--no-privileges", "--exit-on-error", str(dump)]
     assert "secreta" not in " ".join(orden) # No se ve en la lista de procesos.
     assert entorno["PGPASSWORD"] == "secreta"
+    assert entorno["PGSSLMODE"] == "require" # Cifrada.
+
+
+# --- Huella SHA-256 del dump (paso 8) ---
+
+def test_la_huella_coincide(tmp_path):
+    dump = tmp_path / "tienda_20261124_101500.dump"
+    dump.write_bytes(b"PGDMP contenido")
+    (tmp_path / (dump.name + ".sha256")).write_text(hashlib.sha256(b"PGDMP contenido").hexdigest() + "\n")
+    assert restauracion._error_huella(dump) is None
+
+
+def test_un_dump_alterado_no_se_restaura(tmp_path):
+    dump = tmp_path / "tienda_20261124_101500.dump"
+    (tmp_path / (dump.name + ".sha256")).write_text(hashlib.sha256(b"PGDMP contenido").hexdigest())
+    dump.write_bytes(b"PGDMP contenido cambiado")
+    assert "ha cambiado o está dañado" in restauracion._error_huella(dump)
+
+
+def test_un_dump_sin_huella_no_se_restaura(tmp_path):
+    dump = tmp_path / "tienda_20261124_101500.dump"
+    dump.write_bytes(b"PGDMP")
+    assert "no tiene huella SHA-256" in restauracion._error_huella(dump)
 
 
 def test_si_pg_restore_falla_se_explica(tmp_path, monkeypatch):
@@ -202,6 +231,9 @@ def exportada(nombre, aplicacion, tmp_path):
             assert r["valido"], (paso, r["errores"])
         dump = tmp_path / r["fichero"]
         dump.write_bytes(postgres_sh(f"cat {directorio}/{r['fichero']}").stdout)
+        # Su huella SHA-256, escrita por el servidor junto al dump.
+        huella = tmp_path / (r["fichero"] + ".sha256")
+        huella.write_bytes(postgres_sh(f"cat {directorio}/{r['fichero']}.sha256").stdout)
     finally:
         postgres_sh(f"rm -rf {directorio}")
     return dump

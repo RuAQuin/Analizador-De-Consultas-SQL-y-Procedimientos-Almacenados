@@ -50,7 +50,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Permisos de los tres roles, con la API simulada:
- *  - ADMIN: todos los permisos. ANALYST: todas las BBDD y logs, sin paso 9. USUARIO: solo sus BBDD y logs, sin paso 9.
+ *  - ADMIN: todos los permisos salvo el paso 9. ANALYST: todas las BBDD y logs, sin paso 9. USUARIO: solo sus BBDD,
+ *    logs y el paso 9.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -132,57 +133,69 @@ class RolesTests {
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
-    // El usuario normal entra en BBDD, análisis y logs, pero no en usuarios ni paso 9.
-    void usuarioSinUsuariosNiPaso9() throws Exception {
+    // El usuario normal entra en BBDD, análisis y logs, pero no en usuarios. Sí llega al paso 9 (sin exportar, el
+    // controlador le pide antes el paso 8).
+    void usuarioSinUsuariosConPaso9() throws Exception {
         mvc.perform(get("/bbdd")).andExpect(status().isOk());
         mvc.perform(get("/analisis")).andExpect(status().isOk());
         mvc.perform(get("/logs")).andExpect(status().isOk());
         mvc.perform(get("/usuarios")).andExpect(status().isForbidden());
-        mvc.perform(post("/bbdd/restaurar").with(csrf()).session(exportada())).andExpect(status().isForbidden());
-        verify(api, never()).restaurarBbdd(anyString(), anyString(), any());
-    }
-
-    @Test
-    @WithMockUser(roles = "ADMIN")
-    // El administrador sí llega al paso 9 (sin exportar, el controlador le pide antes el paso 8).
-    void adminConPaso9() throws Exception {
         mvc.perform(post("/bbdd/restaurar").with(csrf())
                         .param("host", "192.168.1.57").param("puerto", "5432").param("usuario", "ana"))
            .andExpect(redirectedUrl("/bbdd"))
            .andExpect(flash().attribute("error", "Primero exporta la base de datos (paso 8)."));
     }
 
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    // El administrador no puede probar el otro servidor ni restaurar (paso 9).
+    void adminSinPaso9() throws Exception {
+        mvc.perform(post("/bbdd/servidor/probar").with(csrf()).session(exportada())).andExpect(status().isForbidden());
+        mvc.perform(post("/bbdd/restaurar").with(csrf()).session(exportada())).andExpect(status().isForbidden());
+        verify(api, never()).probarServidor(any());
+        verify(api, never()).restaurarBbdd(anyString(), anyString(), any());
+    }
+
     // --- Lo que se ve en la pantalla ---
 
     @Test
-    @WithMockUser(roles = "ADMIN")
-    // El administrador ve el paso 9 y todas las BBDD del registro.
-    void adminVePaso9YTodoElRegistro() throws Exception {
+    @WithMockUser(username = "pepe", roles = "ADMIN")
+    // El administrador ve todas las BBDD del registro: las suyas («mia») con sus 7 columnas; las ajenas, solo el
+    // nombre y «???» (ni servidor ni dump). Y no el paso 9.
+    void adminVeTodoElRegistroSinPaso9() throws Exception {
         mvc.perform(get("/bbdd").session(exportada()))
-           .andExpect(content().string(containsString("9. Restaurar en otro servidor")))
-           .andExpect(content().string(containsString("Restaurar en otro servidor (opcional)")))
-           .andExpect(content().string(containsString(DUMP_AJENA)))
-           .andExpect(content().string(containsString("antigua_20261101_090000.sql")));
+           .andExpect(content().string(not(containsString("9. Restaurar en otro servidor"))))
+           .andExpect(content().string(not(containsString("Restaurar en otro servidor (opcional)"))))
+           .andExpect(content().string(containsString("<th>Servidor</th>")))
+           .andExpect(content().string(containsString("(900 B)")))         // tamaño del dump de «mia», en su fila
+           .andExpect(content().string(containsString(">ajena<")))
+           .andExpect(content().string(containsString(">antigua<")))
+           .andExpect(content().string(containsString("???")))
+           .andExpect(content().string(not(containsString(DUMP_AJENA))))
+           .andExpect(content().string(not(containsString("antigua_20261101_090000.sql"))));
     }
 
     @Test
     @WithMockUser(roles = "ANALYST")
-    // El analista ve todas las BBDD del registro, pero no el paso 9.
+    // El analista que no ha creado ninguna BBDD las ve todas, pero solo el nombre y «???». Y no el paso 9.
     void analistaVeTodoElRegistroSinPaso9() throws Exception {
         mvc.perform(get("/bbdd").session(exportada()))
            .andExpect(content().string(not(containsString("9. Restaurar en otro servidor"))))
            .andExpect(content().string(not(containsString("Restaurar en otro servidor (opcional)"))))
-           .andExpect(content().string(containsString(DUMP_MIA)))
-           .andExpect(content().string(containsString(DUMP_AJENA)))
-           .andExpect(content().string(containsString("antigua_20261101_090000.sql")));
+           .andExpect(content().string(containsString(">ajena<")))
+           .andExpect(content().string(containsString(">antigua<")))
+           .andExpect(content().string(containsString("???")))
+           .andExpect(content().string(not(containsString("(900 B)"))))
+           .andExpect(content().string(not(containsString(DUMP_AJENA))))
+           .andExpect(content().string(not(containsString("antigua_20261101_090000.sql"))));
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
-    // El usuario normal solo ve sus BBDD en el registro (ni las de otros ni las que no tienen propietario), sin paso 9.
+    // El usuario normal solo ve sus BBDD en el registro (ni las de otros ni las que no tienen propietario), y el paso 9.
     void usuarioSoloVeSusBbdd() throws Exception {
         mvc.perform(get("/bbdd").session(exportada()))
-           .andExpect(content().string(not(containsString("9. Restaurar en otro servidor"))))
+           .andExpect(content().string(containsString("9. Restaurar en otro servidor")))
            .andExpect(content().string(containsString(DUMP_MIA)))
            .andExpect(content().string(not(containsString(DUMP_AJENA))))
            .andExpect(content().string(not(containsString("antigua_20261101_090000.sql"))));
@@ -223,11 +236,27 @@ class RolesTests {
     }
 
     @Test
-    @WithMockUser(roles = "ANALYST")
-    // El analista descarga cualquier dump.
-    void analistaDescargaCualquierDump() throws Exception {
+    @WithMockUser(username = "otro", roles = "ANALYST")
+    // El analista descarga los dumps de las BBDD que ha creado él («ajena» es de «otro»); los demás, 404 sin pedirlos
+    // a la API.
+    void analistaSoloDescargaSusDumps() throws Exception {
         mvc.perform(get("/bbdd/dumps/" + DUMP_AJENA)).andExpect(status().isOk());
-        mvc.perform(get("/bbdd/dumps/antigua_20261101_090000.sql")).andExpect(status().isOk());
+        mvc.perform(get("/bbdd/dumps/" + DUMP_MIA)).andExpect(status().isNotFound());
+        mvc.perform(get("/bbdd/dumps/antigua_20261101_090000.sql")).andExpect(status().isNotFound());
+        verify(api).descargarDump(eq(DUMP_AJENA), any());
+        verify(api, never()).descargarDump(eq(DUMP_MIA), any());
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "ADMIN")
+    // El administrador igual: descarga los de sus BBDD («mia» es de «pepe») y en su exportación tiene el enlace;
+    // los demás, 404.
+    void adminSoloDescargaSusDumps() throws Exception {
+        mvc.perform(get("/bbdd/dumps/" + DUMP_MIA)).andExpect(status().isOk());
+        mvc.perform(get("/bbdd/dumps/" + DUMP_AJENA)).andExpect(status().isNotFound());
+        verify(api, never()).descargarDump(eq(DUMP_AJENA), any());
+        mvc.perform(get("/bbdd").session(exportada()))
+           .andExpect(content().string(containsString("href=\"/bbdd/dumps/" + DUMP_MIA + "\"")));
     }
 
     // --- Propietario ---

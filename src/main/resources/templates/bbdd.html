@@ -24,7 +24,7 @@
                     <li th:classappend="${insercion != null} ? 'step-done'"><span class="step-dot"></span>Inserción de datos</li>
                     <li th:classappend="${analisis != null} ? 'step-done'"><span class="step-dot"></span>ANALYZE</li>
                     <li th:classappend="${exportacion != null} ? 'step-done'"><span class="step-dot"></span>pg_dump y registro</li>
-                <li sec:authorize="hasRole('ADMIN')" th:classappend="${restauracion != null} ? 'step-done'"><span class="step-dot"></span>Restaurar en otro servidor (opcional)</li>
+                <li sec:authorize="hasRole('USUARIO')" th:classappend="${restauracion != null} ? 'step-done'"><span class="step-dot"></span>Restaurar en otro servidor (opcional)</li>
                 </ol>
             </nav>
 
@@ -139,6 +139,9 @@
                     </tbody>
                 </table>
                 <button type="submit" class="btn btn-primary">Generar vista previa</button>
+                <!-- Mantiene las filas de nivel 0 y pone en cada hija el mínimo para cubrir su PK. -->
+                <button type="submit" class="btn btn-secondary" th:formaction="@{/bbdd/prototipo/recalcular}"
+                        title="Las tablas sin padres conservan sus filas; cada hija pasa al producto de las filas de sus padres">Recalcular nº de registros</button>
                 </fieldset>
             </form>
 
@@ -345,14 +348,20 @@
                     <dd class="code" th:text="${exportacion.bbdd}">tienda_demo</dd>
                     <dt>Respaldo</dt>
                     <dd>
-                        <a class="code" th:href="@{/bbdd/dumps/{f}(f=${exportacion.fichero})}"
-                           th:text="${exportacion.fichero}">tienda_demo_20261118_101500.dump</a>
+                        <span class="code" th:text="${exportacion.fichero}">tienda_demo_20261118_101500.dump</span>
                         <span class="muted" th:text="|(${exportacion.tamano()}, ${exportacion.segundos} s)|">(12.4 KB)</span>
+                    </dd>
+                    <dt>Descarga</dt>
+                    <dd>
+                        <!-- Es la BBDD que acaba de crear el usuario conectado: la puede descargar (cualquier rol). -->
+                        <a class="btn btn-primary btn-sm" th:href="@{/bbdd/dumps/{f}(f=${exportacion.fichero})}">Descargar dump</a>
+                        <span class="etiqueta-info">Descarga permitida</span>
+                        <span class="muted">has creado tú esta BBDD</span>
                     </dd>
                     <dt>En Docker</dt>
                     <dd class="code" th:text="|/datos/dumps/${exportacion.fichero}|">/datos/dumps/tienda_demo.dump</dd>
                     <dt>En Windows</dt>
-                    <dd class="muted">Pulsa el enlace del respaldo para descargarlo (se guarda en Descargas).</dd>
+                    <dd class="muted">Pulsa «Descargar dump» (se guarda en Descargas).</dd>
                     <dt>Registrada</dt>
                     <dd th:text="${#temporals.format(exportacion.registradaLocal(), 'dd/MM/yyyy HH:mm:ss')}">18/11/2026 10:15:00</dd>
                 </dl>
@@ -369,12 +378,19 @@
                 <h3 class="panel-subtitle">BBDD objetivo registradas</h3>
                 <p class="muted" th:if="${#lists.isEmpty(registro)}">No se ha podido leer el registro.</p>
                 <table class="table" th:unless="${#lists.isEmpty(registro)}">
+                    <!-- De las BBDD propias se muestra todo. De las ajenas (ADMIN y ANALYST las ven todas), solo el nombre
+                         y «???» en el resto: ni servidor ni enlace al dump. -->
                     <thead>
                         <tr><th>Base de datos</th><th>Servidor</th><th>Tablas</th><th>Filas</th><th>Último dump</th><th>Registrada</th><th>¿Existe?</th></tr>
                     </thead>
                     <tbody>
                         <tr th:each="r : ${registro}">
                             <td class="code" th:text="${r.nombre}">tienda_demo</td>
+                            <th:block th:unless="${#sets.contains(propias, r.nombre)}">
+                            <td class="muted">???</td><td class="muted">???</td><td class="muted">???</td>
+                            <td class="muted">???</td><td class="muted">???</td><td class="muted">???</td>
+                            </th:block>
+                            <th:block th:if="${#sets.contains(propias, r.nombre)}">
                             <td class="code" th:text="${r.donde()}">Aplicación</td>
                             <td th:text="${r.tablas}">2</td>
                             <td th:text="${r.totalFilas}">10</td>
@@ -384,6 +400,7 @@
                             </td>
                             <td th:text="${#temporals.format(r.registradaLocal(), 'dd/MM/yyyy HH:mm')}">18/11/2026 10:15</td>
                             <td th:text="${r.existe == null} ? 'No comprobado' : (${r.existe} ? 'Sí' : 'Borrada')">Sí</td>
+                            </th:block>
                         </tr>
                     </tbody>
                 </table>
@@ -391,7 +408,7 @@
             </div>
         </section>
 
-        <section class="panel panel-ancho" id="restauracion" th:if="${exportacion != null}" sec:authorize="hasRole('ADMIN')">
+        <section class="panel panel-ancho" id="restauracion" th:if="${exportacion != null}" sec:authorize="hasRole('USUARIO')">
             <h2 class="panel-title">9. Restaurar en otro servidor <span class="muted">(opcional)</span></h2>
 
             <div th:replace="~{fragments/layout :: errores('No se ha restaurado la base de datos', ${erroresRestauracion})}"></div>

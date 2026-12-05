@@ -8,6 +8,10 @@ aprovecha el respaldo del paso 8:
   conecta (en el dump son de ``postgres``, que puede no existir o no ser ese usuario). ``--exit-on-error``:
   al primer error se para y se borra lo restaurado, para no dejar la BBDD a medias. La contraseña va en
   ``PGPASSWORD`` (no en la orden, que se podría ver con ``ps``).
+  La conexión va siempre cifrada (``sslmode=require``, también en ``PGSSLMODE``): quien escuche la red solo ve
+  datos cifrados. Si el otro servidor no admite SSL, no se envía nada.
+  Antes se comprueba la huella SHA-256 del dump (``<dump>.sha256``, escrita en el paso 8): se restaura
+  exactamente lo que se exportó, ni dañado ni sustituido.
 - 9.2. ``ANALYZE``: el dump no lleva las estadísticas del planificador (paso 7), así que se recalculan en el
   otro servidor.
 - 9.3. Registro: la copia queda apuntada en el repositorio de la aplicación como BBDD objetivo de ese servidor
@@ -20,6 +24,7 @@ firewall), un usuario con ``CREATEDB`` y una versión igual o mayor que la del s
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import time
@@ -80,7 +85,8 @@ def _pg_restore(fichero: Path, destino: Conexion) -> None:
             # --exit-on-error --> Detiene la restauración en el primer error.
 
     # Contraseña --> Es una variable de entorno y el timeout máximo para evitar que se quede colgado.
-    entorno = {**os.environ, "PGPASSWORD": destino.contrasena, "PGCONNECT_TIMEOUT": "5"} 
+    # Cifrado --> PGSSLMODE (require: si el servidor no admite SSL, pg_restore no envía nada).
+    entorno = {**os.environ, "PGPASSWORD": destino.contrasena, "PGCONNECT_TIMEOUT": "5", "PGSSLMODE": destino.sslmode}
     try:
         r = subprocess.run(orden, env=entorno, capture_output=True, text=True, timeout=_ESPERA_PG_RESTORE)
     # pg_restore no instalado.
@@ -111,6 +117,26 @@ def _analizar(nombre: str, destino: Conexion) -> list[TablaRestaurada]:
             # Se evita el -1 a las tablas que Postgre nunca ha analizado con greatest(c.reltuples, 0).
             # Sin analizar los esquemas del sistema ('pg_catalog', etc...).
     return [TablaRestaurada(t, f) for t, f in filas]
+
+
+def _huella(fichero: Path) -> str:
+    """SHA-256 del fichero, leído por bloques (sin cargar el dump entero en memoria)."""
+    h = hashlib.sha256()
+    with fichero.open("rb") as f:
+        for bloque in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloque)
+    return h.hexdigest()
+
+
+def _error_huella(fichero: Path) -> str | None:
+    """Comprueba el dump contra la huella SHA-256 escrita en el paso 8 (``<dump>.sha256``). None si coincide."""
+    guardada = fichero.with_name(fichero.name + ".sha256")
+    if not guardada.is_file():
+        return f"El respaldo «{fichero.name}» no tiene huella SHA-256: vuelve a exportar la base de datos (paso 8)"
+    if _huella(fichero) != guardada.read_text().strip():
+        return (f"El respaldo «{fichero.name}» ha cambiado o está dañado (su SHA-256 no coincide con el del paso 8):"
+                " vuelve a exportar la base de datos")
+    return None
 
 
 def _registrar_copia(nombre: str, fichero: str, servidor: str, repositorio: Conexion) -> bool:
@@ -157,6 +183,10 @@ def restaurar_bbdd(nombre: str, fichero: Path, destino: Conexion, repositorio: C
     if not _registrada(nombre, fichero.name, repositorio):
         return Restauracion(errores=[ErrorDdl(f"«{fichero.name}» no es el respaldo registrado de «{nombre}»:"
                                               " exporta antes la base de datos (paso 8)")])
+    # ¿Es exactamente el dump exportado? (SHA-256)
+    error = _error_huella(fichero)
+    if error:
+        return Restauracion(errores=[ErrorDdl(error)])
 
     inicio = time.perf_counter()
     # El otro servidor debe responder, dejar crear BBDD y no tener ya una con ese nombre (--create la crea).

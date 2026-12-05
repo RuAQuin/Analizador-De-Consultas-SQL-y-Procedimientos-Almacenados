@@ -42,7 +42,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Módulo 1: generación de BBDD.
@@ -289,6 +291,63 @@ public class BbddController {
         return "redirect:/bbdd#prototipo";
     }
 
+    @PostMapping("/prototipo/recalcular")
+    // Paso 3, botón «Recalcular nº de registros»: las tablas de nivel 0 (sin padres) conservan las filas escritas y
+    // cada hija pasa al mínimo para cubrir su PK (el producto de las filas de sus padres, ver filasMinimas).
+    // No genera la vista previa: se descarta la anterior, porque ya no corresponde a las filas nuevas.
+    public String recalcularFilas(@RequestParam Map<String, String> parametros,
+                                  Model model,
+                                  HttpSession sesion,
+                                  RedirectAttributes ra) {
+        CreacionBbddForm form = (CreacionBbddForm) sesion.getAttribute(SESION_FORM);
+        ValidacionDdl validacion = (ValidacionDdl) sesion.getAttribute(SESION_VALIDACION);
+        // Comprobamos que haya un DDL validado.
+        if (form == null || validacion == null) {
+            ra.addFlashAttribute("error", "Primero valida el DDL de las tablas.");
+            return "redirect:/bbdd";
+        }
+        // Comprobamos que no se haya creado ya la BBDD.
+        if (yaCreada(sesion, ra)) {
+            return "redirect:/bbdd";
+        }
+
+        // Filas escritas en las tablas de nivel 0 (las únicas que se conservan).
+        Map<String, String> escritas = new LinkedHashMap<>();
+        for (TablaOrdenada t : validacion.orden()) {
+            escritas.put(t.tabla(), parametros.getOrDefault("filas[" + t.tabla() + "]", "").trim());
+        }
+        // Solo las tablas de nivel 0 (sin padres) conservan las filas escritas.
+        Map<String, String> nivelCero = new LinkedHashMap<>();
+        for (TablaOrdenada t : validacion.orden()) { 
+            boolean tienePadres = validacion.clavesForaneas().stream()
+                    .anyMatch(fk -> fk.tabla().equals(t.tabla()) && !fk.tablaPadre().equals(t.tabla()));
+            if (!tienePadres) {
+                nivelCero.put(t.tabla(), escritas.get(t.tabla()));
+            }
+        }
+        // Comprobamos que las filas de nivel 0 sean números y estén entre 0 y MAX_FILAS.
+        List<String> errores = new ArrayList<>();
+        Map<String, Integer> base = numeros(nivelCero, errores);
+        base.forEach((tabla, n) -> {
+            if (n < 0 || n > MAX_FILAS) {
+                errores.add("El número de filas de «" + tabla + "» debe estar entre 0 y " + MAX_FILAS);
+            }
+        });
+        // Si hay errores de coherencia, se vuelve a la pantalla con las filas escritas para corregirlas.
+        if (!errores.isEmpty()) {
+            model.addAttribute("erroresPrototipo", errores);
+            model.addAttribute("filas", escritas);
+            return pantalla(model, sesion);
+        }
+
+        // Guardamos en la sesión las filas recalculadas: las tablas de nivel 0 conservan las escritas y cada hija pasa al mínimo para cubrir su PK.
+        sesion.setAttribute(SESION_FILAS, filasMinimas(validacion, base));
+        sesion.removeAttribute(SESION_PROTOTIPO);
+        ra.addFlashAttribute("aviso", "Filas recalculadas a partir de las tablas de nivel 0, que conservan las suyas: cada tabla hija tiene el mínimo para cubrir su PK"
+                + " (el producto de las filas de sus padres). Genera la vista previa para comprobarlo.");
+        return "redirect:/bbdd#prototipo";
+    }
+
     @PostMapping("/crear")
     // Paso 4: el usuario confirma con el botón "Confirmar y crear la BBDD"; la API revisa el nombre contra el servidor
     // (formato, BBDD reservada o que ya existe). Paso 5: CREATE DATABASE y CREATE TABLE en el orden de Kahn.
@@ -495,9 +554,9 @@ public class BbddController {
     @GetMapping("/dumps/{fichero}")
     // Paso 8.1: descarga del dump. La WebApp no lee el fichero: se lo pide a la API y lo copia en la respuesta.
     public void descargarDump(@PathVariable String fichero, HttpServletResponse respuesta) throws IOException {
-        // Comprobamos que el nombre del fichero sea válido (como en la API) y que su BBDD sea del usuario
-        // (USUARIO: solo las suyas). Si no, 404, sin decir si existe.
-        if (!FICHERO_DUMP.matcher(fichero).matches() || !permisos.puedeUsar(bbddDelDump(fichero))) {
+        // Comprobamos que el nombre del fichero sea válido (como en la API) y que su BBDD la haya creado el usuario
+        // conectado (los tres roles: cada uno solo descarga los dumps de sus BBDD). Si no, 404, sin decir si existe.
+        if (!FICHERO_DUMP.matcher(fichero).matches() || !permisos.esPropietario(bbddDelDump(fichero))) {
             respuesta.sendError(HttpServletResponse.SC_NOT_FOUND);
             return;
         }
@@ -585,8 +644,13 @@ public class BbddController {
                 List<BbddRegistrada> registro = api.listarRegistro();
                 model.addAttribute("registro", permisos.veTodas() ? registro
                         : registro.stream().filter(r -> permisos.puedeUsar(r.nombre())).toList());
+                // BBDD creadas por el usuario conectado: de ellas se muestra todo; de las ajenas (ADMIN y ANALYST
+                // las ven todas), solo el nombre y «???» en el resto.
+                model.addAttribute("propias", registro.stream().map(BbddRegistrada::nombre)
+                        .filter(permisos::esPropietario).collect(Collectors.toSet()));
             } catch (ApiNoDisponibleException e) {
                 model.addAttribute("registro", List.of());
+                model.addAttribute("propias", Set.of());
             }
         }
         // Paso 9 (opcional, tras exportar): restaurar en el PostgreSQL de otro equipo.
@@ -605,6 +669,13 @@ public class BbddController {
     // Se limita a MAX_FILAS (el máximo que acepta la API).
     // Solo se calcula al proponerlas: si el usuario cambia un padre, las hijas no cambian.
     static Map<String, String> filasPorDefecto(ValidacionDdl validacion) {
+        return filasMinimas(validacion, Map.of());
+    }
+
+    // Botón «Recalcular nº de registros»: el mismo cálculo, pero las tablas de nivel 0 (sin padres) conservan las
+    // filas indicadas en nivelCero (FILAS_POR_DEFECTO si no vienen) y cada hija recibe el mínimo para cubrir su PK:
+    // el producto de las filas de sus padres.
+    static Map<String, String> filasMinimas(ValidacionDdl validacion, Map<String, Integer> nivelCero) {
         Map<String, Integer> minimos = new LinkedHashMap<>();
         // Se recorre en orden de Kahn, así que los padres ya tienen sus filas.
         for (TablaOrdenada t : validacion.orden()) {
@@ -612,7 +683,7 @@ public class BbddController {
                     .filter(fk -> fk.tabla().equals(t.tabla()) && !fk.tablaPadre().equals(t.tabla())) // FK a sí misma no cuenta.
                     .mapToLong(fk -> minimos.getOrDefault(fk.tablaPadre(), FILAS_POR_DEFECTO))
                     .reduce((a, b) -> Math.min(a * b, MAX_FILAS)) // Se limita en cada paso para no desbordar.
-                    .orElse(FILAS_POR_DEFECTO); // Nivel 0: sin padres.
+                    .orElse(nivelCero.getOrDefault(t.tabla(), FILAS_POR_DEFECTO)); // Nivel 0: sin padres.
             minimos.put(t.tabla(), (int) Math.min(producto, MAX_FILAS));
         }
         // Convertimos a Map<String, String> para que Thymeleaf lo muestre en el formulario.

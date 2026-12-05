@@ -53,4 +53,19 @@ class FilasPorDefectoTests {
         // 10.000 x 100 = 1.000.000 → se queda en el máximo que acepta la API.
         assertEquals(String.valueOf(BbddController.MAX_FILAS), filas.get("revisiones"));
     }
+
+    @Test
+    // «Recalcular nº de registros»: el nivel 0 conserva las filas indicadas y las hijas cubren su PK.
+    void recalcularPartiendoDeLasFilasDelNivelCero() {
+        Map<String, String> filas = BbddController.filasMinimas(validacion(
+                List.of(fk("pedidos", "clientes"), fk("lineas", "pedidos"), fk("lineas", "productos"),
+                        fk("empleados", "empleados")),
+                List.of(new TablaOrdenada("clientes", 0), new TablaOrdenada("productos", 0),
+                        new TablaOrdenada("empleados", 0), new TablaOrdenada("pedidos", 1),
+                        new TablaOrdenada("lineas", 2))),
+                Map.of("clientes", 3, "productos", 4, "empleados", 0));
+
+        assertEquals(Map.of("clientes", "3", "productos", "4", "empleados", "0", "pedidos", "3", "lineas", "12"),
+                filas);
+    }
 }

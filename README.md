@@ -70,28 +70,35 @@ Son contraseñas de ejemplo. Se cambian con las variables `APP_ADMIN_USER`, `APP
 
 | Rol | Puede |
 |-----|-------|
-| ADMIN | Todo: todas las BBDD, paso 9 (restaurar en otro servidor), análisis, logs y gestión de usuarios |
+| ADMIN | Todo salvo el paso 9: todas las BBDD, análisis, logs y gestión de usuarios |
 | ANALYST | Todas las BBDD, análisis y logs. Sin paso 9 ni gestión de usuarios |
-| USUARIO | Solo las BBDD que crea él, análisis y logs. Sin paso 9 ni gestión de usuarios |
+| USUARIO | Solo las BBDD que crea él, paso 9 (restaurar en otro servidor), análisis y logs. Sin gestión de usuarios |
 
 - **Registro público** (`/registro`, enlazado desde el login): crea cuentas con rol USUARIO. Los roles ANALYST y
   ADMIN solo los da un administrador.
 - **Gestión de usuarios** (`/usuarios`, solo ADMIN): listar, crear, editar (usuario, contraseña opcional, rol,
   habilitado) y eliminar. No se puede eliminar la propia cuenta ni dejar la aplicación sin ningún administrador.
 - **Propietario de cada BBDD** (tabla `bbdd_propietarios` de H2): se apunta al crearla en el paso 5. El rol
-  USUARIO solo ve en el registro y solo descarga los dumps de sus BBDD. Si se renombra a un usuario, sus BBDD le
-  siguen; si se elimina, quedan sin propietario y solo las ven ADMIN y ANALYST.
+  USUARIO solo ve en el registro sus BBDD. Si se renombra a un usuario, sus BBDD le siguen; si se elimina, quedan sin
+  propietario y solo las ven ADMIN y ANALYST.
+- **Descarga de dumps:** los tres roles, pero cada uno solo los de las BBDD que ha creado él. Los demás dan 404 (sin
+  decir si existen).
+- **Registro de BBDD objetivo (paso 8):** de las BBDD propias se ven las 7 columnas. ADMIN y ANALYST ven además las
+  ajenas, pero solo su nombre: el resto de columnas sale como `???` (ni servidor, ni dump, ni tablas, filas o fecha).
+  USUARIO solo ve las suyas.
 
 ## Seguridad
 
 - Login por formulario propio (`/login`) contra la BBDD de usuarios; logout por POST que invalida la sesión.
 - Contraseñas con BCrypt, nunca en claro ni en los formularios de edición.
-- Autorización por rol: `/usuarios/**` y el paso 9 (`/bbdd/servidor/**`, `/bbdd/restaurar`) solo ADMIN;
-  `/bbdd/**`, `/analisis/**` y `/logs/**` los tres roles.
+- Autorización por rol: `/usuarios/**` solo ADMIN; el paso 9 (`/bbdd/servidor/**`, `/bbdd/restaurar`) solo USUARIO;
+  `/bbdd/**`, `/analisis/**` y `/logs/**` los tres roles. Los dumps (`/bbdd/dumps/**`), solo los de las BBDD propias.
 - CSRF activo en todos los formularios (incluida la subida de ficheros).
 - Cabeceras: Content-Security-Policy sin scripts ni estilos inline, `frame-ancestors 'none'`, Referrer-Policy.
 - Cookie de sesión `HttpOnly` y `SameSite=Strict`, caducidad 30 min, protección contra fijación de sesión.
 - La contraseña del PostgreSQL de otro equipo (paso 9) solo se guarda en la sesión, nunca en H2.
+- Paso 9: la BBDD viaja siempre cifrada (`sslmode=require`); si el otro servidor no admite SSL, no se envía. Antes
+  se comprueba la huella SHA-256 del dump, escrita al exportarlo (paso 8).
 - Páginas propias de acceso denegado (403) y de error.
 
 ## Estructura de la WebApp

@@ -25,7 +25,10 @@ services:
       # Paso 8: el servidor escribe aquí los dumps (COPY ... TO PROGRAM 'pg_dump ...'); la API los lee.
       - dumps:/datos/dumps
     # Antes de arrancar PostgreSQL, el directorio de dumps pasa a ser del usuario postgres (que ejecuta pg_dump).
-    entrypoint: ["sh", "-c", "chown postgres:postgres /datos/dumps && exec docker-entrypoint.sh postgres"]
+    # SSL activado (certificado autofirmado de la imagen): también puede ser el destino cifrado del paso 9.
+    entrypoint: ["sh", "-c", "chown postgres:postgres /datos/dumps && exec docker-entrypoint.sh postgres
+                  -c ssl=on -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
+                  -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
       interval: 5s
@@ -71,10 +74,14 @@ services:
   # puerto y otra contraseña). No arranca con «docker compose up»; se arranca con
   #   docker compose --profile pruebas up -d otro-equipo
   # y en la WebApp se indica como servidor: tu IP de la red (o localhost), puerto 5434, postgres / otroequipo.
+  # El paso 9 exige conexión cifrada: SSL activado con el certificado autofirmado que trae la imagen (en un
+  # servidor real, mejor uno propio).
   otro-equipo:
     image: postgres:17
     container_name: sqlanalyzer-otro-equipo
     profiles: ["pruebas"]
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem",
+              "-c", "ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key"]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: otroequipo

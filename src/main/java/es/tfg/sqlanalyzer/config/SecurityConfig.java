@@ -13,9 +13,12 @@ import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWrite
  * Configuración de Spring Security.
  *
  * Roles:
- *  - ADMIN   : acceso completo (todas las BBDD, paso 9, análisis, logs y gestión de usuarios).
- *  - ANALYST : todas las BBDD, análisis de consultas y logs (sin paso 9 ni gestión de usuarios).
- *  - USUARIO : solo sus BBDD (las que ha creado), análisis de consultas y logs (sin paso 9 ni gestión de usuarios).
+ *  - ADMIN   : acceso completo salvo el paso 9 (todas las BBDD, análisis, logs y gestión de usuarios). Solo descarga los
+ *              dumps de las BBDD que ha creado él.
+ *  - ANALYST : todas las BBDD, análisis de consultas y logs (sin paso 9 ni gestión de usuarios). Solo descarga los dumps
+ *              de las BBDD que ha creado él.
+ *  - USUARIO : solo sus BBDD (las que ha creado), paso 9, descarga de sus dumps, análisis de consultas y logs (sin gestión de usuarios).
+ *  La descarga de dumps la controla BbddController con PermisosBbdd.esPropietario.
  *
  * Los usuarios se persisten en la BBDD propia (H2) a través de
  * {@link es.tfg.sqlanalyzer.security.UsuarioDetailsService}; el alta inicial
@@ -33,8 +36,8 @@ public class SecurityConfig {
                 .requestMatchers("/css/**", "/js/**", "/img/**", "/favicon.ico", "/error").permitAll()
                 .requestMatchers("/login", "/registro").permitAll()
                 .requestMatchers("/usuarios/**").hasRole("ADMIN")
-                // Paso 9 (probar el otro servidor y restaurar): solo ADMIN. Antes que /bbdd/** (gana la primera regla).
-                .requestMatchers("/bbdd/servidor/**", "/bbdd/restaurar").hasRole("ADMIN")
+                // Paso 9 (probar el otro servidor y restaurar): solo USUARIO. Antes que /bbdd/** (gana la primera regla).
+                .requestMatchers("/bbdd/servidor/**", "/bbdd/restaurar").hasRole("USUARIO")
                 // Los tres roles. USUARIO solo ve y usa sus BBDD (PermisosBbdd).
                 .requestMatchers("/bbdd/**", "/analisis/**", "/logs/**").hasAnyRole("ADMIN", "ANALYST", "USUARIO")
                 .anyRequest().authenticated()

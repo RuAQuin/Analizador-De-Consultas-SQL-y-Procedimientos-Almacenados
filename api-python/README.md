@@ -320,6 +320,8 @@ docker exec -it sqlanalyzer-postgres psql -U postgres -d tienda_demo -c "SELECT 
   - El `entrypoint` de PostgreSQL en `docker-compose.yml` da el directorio al usuario `postgres`.
   - `umask 022`: el dump queda legible para la API.
   - Si pg_dump falla, se borra lo que haya escrito: nunca queda un dump a medias.
+  - Junto al dump, el servidor escribe su huella SHA-256 (`<dump>.sha256`, con `sha256sum`). El paso 9 la
+    comprueba antes de restaurar.
   - El tamaño se lee con `pg_stat_file`.
 - **8.2. Registro:** la BBDD queda apuntada en el repositorio de la aplicación (`sqlanalyzer_repositorio`,
   tabla `bbdd_objetivo`) con su DDL, las filas de cada tabla y su último dump. El módulo 2 podrá elegir entre
@@ -361,6 +363,8 @@ equipo de la red se aprovecha el respaldo del paso 8 (`plano_datos/restauracion.
   (contraseña, `pg_hba.conf`, `listen_addresses`, firewall...).
 - `POST /bbdd/restaurar` (`{"nombre", "fichero", "servidor"}`):
   1. Solo acepta el `.dump` registrado en el paso 8 para esa BBDD, y la BBDD no debe existir en el otro servidor.
+     Su SHA-256 debe coincidir con la huella del paso 8: si el dump ha cambiado, está dañado o no tiene huella, no
+     se restaura.
   2. `pg_restore --create --no-owner --no-privileges --exit-on-error` contra el otro servidor
      (`postgresql-client` del repositorio oficial en la imagen de la API; la contraseña va en `PGPASSWORD`).
      `--no-owner --no-privileges`: los objetos pasan a ser del usuario con el que se conecta. Si falla a medias,
@@ -369,14 +373,19 @@ equipo de la red se aprovecha el respaldo del paso 8 (`plano_datos/restauracion.
   4. Registro: la copia queda como BBDD objetivo de ese servidor (columna `servidor` = «host:puerto», clave
      `(servidor, nombre)`; vacío = el servidor de la aplicación).
      «¿Existe?» solo se comprueba en el servidor de la aplicación (`null` en los demás: no se guarda su contraseña).
+- **Conexión cifrada:** todas las conexiones con el otro servidor (probar, `pg_restore`, `ANALYZE`) usan
+  `sslmode=require` (`PGSSLMODE` en `pg_restore`). Quien escuche la red solo ve datos cifrados (TLS). Si el otro
+  servidor no admite SSL, no se envía nada y se avisa: «el servidor no admite conexiones cifradas».
+  `require` cifra, pero no comprueba el certificado del servidor (eso sería `verify-full`, con su CA).
 - La API no guarda la contraseña (la WebApp la tiene solo en la sesión del usuario). «localhost» es el equipo del
   usuario, no el contenedor de la API: se cambia por `HOST_LOCAL` (`host.docker.internal` en `docker-compose.yml`).
 
 En el otro equipo, PostgreSQL debe escuchar en la red (`listen_addresses = '*'`), aceptar al equipo de la API
-en `pg_hba.conf`, tener el puerto abierto en el firewall, un usuario con `CREATEDB` y una versión igual o mayor
-que la del servidor de la aplicación (17). Para probarlo sin otro equipo,
-`docker compose --profile pruebas up -d otro-equipo` arranca un PostgreSQL 17 en el puerto 5434
-(`postgres` / `otroequipo`).
+en `pg_hba.conf`, tener el puerto abierto en el firewall, SSL activado (`ssl = on`, con `ssl_cert_file` y
+`ssl_key_file`), un usuario con `CREATEDB` y una versión igual o mayor que la del servidor de la aplicación (17).
+Para probarlo sin otro equipo, `docker compose --profile pruebas up -d otro-equipo` arranca un PostgreSQL 17 en
+el puerto 5434 (`postgres` / `otroequipo`), con SSL y el certificado autofirmado de la imagen. El PostgreSQL de la
+aplicación también tiene SSL: los tests lo usan como «otro servidor».
 
 ## Módulo 2: análisis de consultas
 

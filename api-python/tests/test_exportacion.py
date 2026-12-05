@@ -63,7 +63,10 @@ def test_la_orden_de_pg_dump_va_entre_comillas_y_limpia_si_falla():
     exportacion._pg_dump(Conexion_(), "tienda", "/datos/dumps/tienda_20261118_101500.dump", Conexion())
     assert ordenes == ["COPY (SELECT 1) TO PROGRAM 'umask 022 && mkdir -p /datos/dumps && pg_dump -U postgres -d tienda -F c"
                        " -f /datos/dumps/tienda_20261118_101500.dump"
-                       " || { rm -f /datos/dumps/tienda_20261118_101500.dump; exit 1; }'"]
+                       " && sha256sum /datos/dumps/tienda_20261118_101500.dump | cut -d '' '' -f 1"
+                       " > /datos/dumps/tienda_20261118_101500.dump.sha256"
+                       " || { rm -f /datos/dumps/tienda_20261118_101500.dump"
+                       " /datos/dumps/tienda_20261118_101500.dump.sha256; exit 1; }'"]
 
 
 
@@ -173,8 +176,11 @@ def test_respalda_en_formato_custom_y_lo_registra(nombre, con, tmp_path, servido
     assert r["bbdd"] == nombre
     assert FICHERO_DUMP.match(r["fichero"]) and r["fichero"].startswith(nombre + "_")
     assert r["fichero"].endswith(".dump")
-    assert ficheros(servidor) == [r["fichero"]]
+    # El dump y su huella SHA-256 (la comprueba el paso 9 antes de restaurar).
+    assert ficheros(servidor) == [r["fichero"], r["fichero"] + ".sha256"]
     ruta = f"{servidor}/{r['fichero']}"
+    sha = postgres_sh(f"sha256sum {ruta}").stdout.decode().split()[0]
+    assert postgres_sh(f"cat {ruta}.sha256").stdout.decode().strip() == sha
     # Formato custom: empieza por «PGDMP» y el tamaño es el del fichero en el servidor.
     assert postgres_sh(f"head -c 5 {ruta}").stdout == b"PGDMP"
     assert r["bytes"] == int(postgres_sh(f"stat -c %s {ruta}").stdout)

@@ -39,6 +39,9 @@ class Conexion:
     bd_mantenimiento: str = "postgres"
     # BBDD donde la API guardará sus análisis (propia de la aplicación): tampoco se puede usar.
     bd_repositorio: str = "sqlanalyzer_repositorio"
+    # Cifrado de la conexión (sslmode de libpq). «prefer»: cifra si el servidor lo admite. El PostgreSQL de otro
+    # equipo (paso 9) usa «require»: si no admite SSL no se envía nada, para que los datos nunca viajen en claro.
+    sslmode: str = "prefer"
 
     @classmethod
     def desde_entorno(cls) -> Conexion:
@@ -55,7 +58,7 @@ class Conexion:
     def conectar(self, bd: str, autocommit: bool = False) -> psycopg.Connection:
         """Abre una conexión psycopg con la base de datos."""
         return psycopg.connect(host=self.host, port=self.puerto, user=self.usuario, password=self.contrasena,
-                               dbname=bd, autocommit=autocommit, connect_timeout=5) # Timeout de 5 segundos para no quedarse colgado si el servidor no responde.
+                               dbname=bd, autocommit=autocommit, connect_timeout=5, sslmode=self.sslmode) # Timeout de 5 segundos para no quedarse colgado si el servidor no responde.
 
     @property
     def servidor(self) -> str:
@@ -70,6 +73,9 @@ class Conexion:
 def pista_conexion(error: psycopg.Error) -> str:
     """Qué revisar cuando no se puede conectar con un servidor (sobre todo el PostgreSQL de otro equipo)."""
     texto = str(error).lower()
+    if "does not support ssl" in texto:
+        return ("el servidor no admite conexiones cifradas: activa SSL en su postgresql.conf (ssl = on, con"
+                " ssl_cert_file y ssl_key_file); sin cifrado no se envía la BBDD")
     if "password authentication failed" in texto:
         return "el usuario o la contraseña no son correctos"
     if "no pg_hba.conf entry" in texto:

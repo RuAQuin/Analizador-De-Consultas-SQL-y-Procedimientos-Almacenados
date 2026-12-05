@@ -132,10 +132,13 @@ def _pg_dump(c: psycopg.Connection, nombre: str, ruta: str, conexion: Conexion) 
 
     PostgreSQL lanza los programas con umask 077 (ficheros solo para el usuario postgres): con umask 022 (solo se quita
     el permiso de escritura) el dump queda legible para la API, que lo descarga desde el volumen compartido.
+    Junto al dump se escribe su huella SHA-256 (``<dump>.sha256``): el paso 9 la comprueba antes de restaurarlo.
     """
     r, d = shlex.quote(ruta), shlex.quote(str(Path(ruta).parent.as_posix()))
+    h = shlex.quote(ruta + ".sha256")
     _en_el_servidor(c, f"umask 022 && mkdir -p {d} && pg_dump -U {shlex.quote(conexion.usuario)}"
-                       f" -d {shlex.quote(nombre)} -F c -f {r} || {{ rm -f {r}; exit 1; }}")
+                       f" -d {shlex.quote(nombre)} -F c -f {r} && sha256sum {r} | cut -d ' ' -f 1 > {h}"
+                       f" || {{ rm -f {r} {h}; exit 1; }}")
     # Si algo falla, se borra el fichero.
 
 
@@ -202,7 +205,7 @@ def exportar_bbdd(nombre: str, ddl: str, dependencias: Dependencias, filas: dict
             try:
                 registrada = _registrar(nombre, ddl, {t: filas.get(t, 0) for t in orden}, fichero, tamano, conexion)
             except psycopg.Error as e:
-                _en_el_servidor(c, f"rm -f {shlex.quote(ruta)}")
+                _en_el_servidor(c, f"rm -f {shlex.quote(ruta)} {shlex.quote(ruta + '.sha256')}")
                 return Exportacion(errores=[ErrorDdl(f"No se ha podido registrar «{nombre}» en «{conexion.bd_repositorio}»:"
                                                      f" {_mensaje(e)}. No se ha guardado el dump")])
     # Error de conexión

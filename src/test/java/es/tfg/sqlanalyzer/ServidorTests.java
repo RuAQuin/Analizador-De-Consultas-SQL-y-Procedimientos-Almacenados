@@ -40,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Módulo 1, paso 9: restaurar el respaldo del paso 8 en el PostgreSQL de otro equipo, con la API simulada. */
 @SpringBootTest
 @AutoConfigureMockMvc
-@WithMockUser(roles = "ADMIN")
+@WithMockUser(roles = "USUARIO")
 class ServidorTests {
 
     private static final String DDL = "CREATE TABLE clientes (id integer PRIMARY KEY);";

@@ -21,6 +21,9 @@ import es.tfg.sqlanalyzer.api.TablaCreada;
 import es.tfg.sqlanalyzer.api.TablaInsertada;
 import es.tfg.sqlanalyzer.api.TablaPrototipo;
 import es.tfg.sqlanalyzer.api.ValidacionDdl;
+import es.tfg.sqlanalyzer.model.BbddPropietario;
+import es.tfg.sqlanalyzer.repository.BbddPropietarioRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -63,6 +66,15 @@ class BbddTests {
 
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    BbddPropietarioRepository propietarios;
+
+    // Cada test empieza sin propietarios (los crea el paso 5 o el propio test).
+    @BeforeEach
+    void sinPropietarios() {
+        propietarios.deleteAll();
+    }
 
     @MockitoBean
     ApiPythonClient api;
@@ -138,6 +150,36 @@ class BbddTests {
            .andExpect(content().string(containsString("que tiene 0 filas")))
            .andExpect(content().string(containsString("value=\"0\"")))
            .andExpect(request().sessionAttribute("bbdd.prototipo", (Object) null));
+    }
+
+    @Test
+    // «Recalcular nº de registros»: clientes (nivel 0) conserva sus filas y compras pasa al mínimo para cubrir su PK;
+    // la vista previa anterior se descarta y no se llama a la API.
+    void recalcularFilasConservaElNivelCeroYAjustaLasHijas() throws Exception {
+        var sesion = validarDdlConDosTablas();
+        sesion.setAttribute("bbdd.prototipo", new PrototipoDatos(true, List.of(), List.of()));
+
+        mvc.perform(post("/bbdd/prototipo/recalcular").with(csrf()).session(sesion)
+                        .param("filas[clientes]", "7").param("filas[compras]", "500"))
+           .andExpect(redirectedUrl("/bbdd#prototipo"))
+           .andExpect(request().sessionAttribute("bbdd.filas", Map.of("clientes", "7", "compras", "7")))
+           .andExpect(request().sessionAttribute("bbdd.prototipo", (Object) null));
+        verify(api, never()).definirPrototipo(anyString(), anyMap());
+
+        mvc.perform(get("/bbdd").session(sesion))
+           .andExpect(content().string(containsString("Recalcular nº de registros")))
+           .andExpect(content().string(containsString("value=\"7\"")))
+           .andExpect(content().string(not(containsString("value=\"500\""))));
+    }
+
+    @Test
+    // Si las filas de una tabla de nivel 0 no son válidas, se avisa y se conservan las escritas.
+    void recalcularFilasConNivelCeroNoValido() throws Exception {
+        mvc.perform(post("/bbdd/prototipo/recalcular").with(csrf()).session(validarDdlConDosTablas())
+                        .param("filas[clientes]", "abc").param("filas[compras]", "5"))
+           .andExpect(status().isOk())
+           .andExpect(content().string(containsString("debe ser un número entero")))
+           .andExpect(content().string(containsString("value=\"abc\"")));
     }
 
     @Test
@@ -655,8 +697,11 @@ class BbddTests {
     }
 
     @Test
-    // Al exportar se muestra el enlace al script y la lista de BBDD registradas.
+    @WithMockUser(username = "dueno", roles = "USUARIO")
+    // Al exportar se muestra el enlace al script y la lista de BBDD registradas con todas sus columnas: solo
+    // USUARIO las ve, de sus BBDD (ADMIN y ANALYST solo ven los nombres: RolesTests).
     void exportarMuestraElDumpYElRegistro() throws Exception {
+        propietarios.save(new BbddPropietario("antigua", "dueno"));
         var sesion = conAnalyze();
         var exportacion = exportada();
         when(api.exportarBbdd("tienda", DDL, FILAS)).thenReturn(exportacion);
@@ -718,8 +763,10 @@ class BbddTests {
     }
 
     @Test
-    // La descarga copia el dump que envía la API, como fichero adjunto.
+    @WithMockUser(username = "dueno", roles = "USUARIO")
+    // La descarga (solo USUARIO, de sus BBDD) copia el dump que envía la API, como fichero adjunto.
     void descargaElDump() throws Exception {
+        propietarios.save(new BbddPropietario("tienda", "dueno"));
         doAnswer(i -> {
             i.getArgument(1, OutputStream.class).write("-- PostgreSQL database dump\n".getBytes(StandardCharsets.UTF_8));
             return true;
@@ -733,8 +780,10 @@ class BbddTests {
     }
 
     @Test
+    @WithMockUser(username = "dueno", roles = "USUARIO")
     // Solo se piden a la API nombres de dump; el resto es 404.
     void descargaRechazaNombresQueNoSonDumps() throws Exception {
+        propietarios.save(new BbddPropietario("tienda", "dueno"));
         mvc.perform(get("/bbdd/dumps/secreto.txt")).andExpect(status().isNotFound());
         when(api.descargarDump(eq(DUMP), any())).thenReturn(false);
         mvc.perform(get("/bbdd/dumps/" + DUMP)).andExpect(status().isNotFound());

@@ -38,8 +38,14 @@ public class PermisosBbdd {
         if (veTodas()) {
             return true;
         }
+        return esPropietario(nombre);
+    }
+
+    /** El usuario conectado ha creado la BBDD «nombre» (sea cual sea su rol). Para descargar dumps: cada uno, solo
+     * los de sus BBDD. */
+    @Transactional(readOnly = true)
+    public boolean esPropietario(String nombre) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        // El usuario conectado es el propietario de la BBDD «nombre».
         return auth != null && nombre != null && repo.existsByNombreAndUsername(nombre, auth.getName());
     }
 

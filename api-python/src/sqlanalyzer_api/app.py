@@ -223,12 +223,12 @@ _LOCALES = {"localhost", "127.0.0.1", "::1"}
 
 def _destino(servidor: ServidorDto, con: Conexion) -> Conexion:
     """Conexión con el PostgreSQL de otro equipo de la red. Se mantienen las BBDD reservadas de la aplicación
-    (repositorio) para no usarlas nunca."""
+    (repositorio) para no usarlas nunca. Siempre cifrada (sslmode=require): quien escuche la red no puede leer la BBDD."""
     host = servidor.host.strip()
     if host.lower() in _LOCALES and os.environ.get("HOST_LOCAL"):
         host = os.environ["HOST_LOCAL"] # Traducción de localhost.
     return replace(con, host=host, puerto=servidor.puerto, usuario=servidor.usuario,
-                   contrasena=servidor.contrasena, bd_mantenimiento="postgres")
+                   contrasena=servidor.contrasena, bd_mantenimiento="postgres", sslmode="require")
 
 
 def dumps() -> Path:
