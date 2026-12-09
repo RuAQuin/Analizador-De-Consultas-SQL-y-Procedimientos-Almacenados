@@ -6,6 +6,8 @@ import es.tfg.sqlanalyzer.api.ApiPythonClient;
 import es.tfg.sqlanalyzer.api.BbddRegistrada;
 import es.tfg.sqlanalyzer.api.ErrorDdl;
 import es.tfg.sqlanalyzer.api.Hallazgo;
+import es.tfg.sqlanalyzer.api.NodoPlan;
+import es.tfg.sqlanalyzer.api.PlanEjecucion;
 import es.tfg.sqlanalyzer.model.BbddPropietario;
 import es.tfg.sqlanalyzer.repository.BbddPropietarioRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -292,14 +294,87 @@ class AnalisisTests {
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
-    // Parte 4: un SELECT con BBDD objetivo admite EXPLAIN; se dice en Resultado y en el panel Explain Plan.
+    // Parte 4: un SELECT con BBDD objetivo admite EXPLAIN; se dice en Resultado. Sin parámetros, el panel Explain
+    // Plan dice que su plan llegará con EXPLAIN ANALYZE (parte 6).
     void selectConBbddAdmiteExplain() throws Exception {
         when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true)).thenReturn(recibido("CONSULTA", "mia"));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString(">EXPLAIN</span>")))
            .andExpect(content().string(containsString("DQL: admite EXPLAIN; se analizará su plan de ejecución en «mia»")))
-           .andExpect(content().string(containsString("Admite EXPLAIN: el plan de ejecución aparecerá aquí.")));
+           .andExpect(content().string(containsString("— (tiene sus valores)")))
+           .andExpect(content().string(containsString("su plan se obtendrá con EXPLAIN (ANALYZE, BUFFERS) (parte 6)")));
+    }
+
+    // --- Parte 5: parámetros → EXPLAIN (GENERIC_PLAN) ---
+
+    private static AnalisisConsulta conPlan(PlanEjecucion plan) {
+        return new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "SelectStmt", null, List.of(),
+                "fp", List.of("pedidos", "clientes"), List.of(), "DQL", true, "DQL: admite EXPLAIN; ...", List.of(1, 2),
+                plan);
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Con parámetros, el plan genérico: cada nodo con su nivel (sangría), relación, índice, costes, filas y detalles.
+    void conParametrosSeMuestraElPlanGenerico() throws Exception {
+        var plan = new PlanEjecucion("GENERIC_PLAN", List.of(1, 2), 30.25, List.of(
+                new NodoPlan(0, "Hash Join", null, null, 1.5, 30.25, 100, 40,
+                        List.of("Join Type: Inner", "Hash Cond: (p.cliente_id = c.id)")),
+                new NodoPlan(1, "Seq Scan", "pedidos p", null, 0, 20, 100, 20, List.of("Filter: (total > $1)")),
+                new NodoPlan(2, "Index Scan", "clientes c", "clientes_pkey", 0.15, 1.2, 1, 20,
+                        List.of("Index Cond: (id = $2)"))), null, null, null, null);
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString(">$1, $2</dd>")))
+           .andExpect(content().string(containsString("EXPLAIN (GENERIC_PLAN)")))
+           .andExpect(content().string(containsString("Plan genérico para cualquier valor de $1, $2: la consulta no se ha ejecutado.")))
+           .andExpect(content().string(containsString("Coste total estimado: 30,25")))
+           .andExpect(content().string(containsString("class=\"plan-nivel-2\"")))
+           .andExpect(content().string(containsString("usando clientes_pkey")))
+           .andExpect(content().string(containsString("en pedidos p")))
+           .andExpect(content().string(containsString("Hash Cond: (p.cliente_id = c.id)")))
+           .andExpect(content().string(containsString("0,15 … 1,20")))
+           .andExpect(content().string(not(containsString("su plan se obtendrá con EXPLAIN (ANALYZE, BUFFERS)"))));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Si PostgreSQL no puede planificarla (tabla que no existe...), el error con su línea, columna y marca.
+    void errorAlPlanificarConSuPosicion() throws Exception {
+        var plan = new PlanEjecucion("GENERIC_PLAN", List.of(1), null, List.of(),
+                "PostgreSQL no ha podido planificar la consulta: relation \"no_existe\" does not exist", 2, 6,
+                "from no_existe\n     ^");
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "select *\nfrom no_existe\nwhere id = $1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString("relation &quot;no_existe&quot; does not exist")))
+           .andExpect(content().string(containsString("Línea 2, columna 6:")))
+           .andExpect(content().string(containsString("from no_existe\n     ^")))
+           .andExpect(content().string(not(containsString("Coste total estimado"))));
+    }
+
+    @Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper json;
+
+    @Test
+    // La respuesta JSON de la API (nombres con «_») se lee en los records del plan.
+    void elPlanSeLeeDelJsonDeLaApi() throws Exception {
+        var r = json.readValue("""
+                {"valido": true, "errores": [], "tipo": "CONSULTA", "bbdd": "mia", "version": "17.6", "marca": null,
+                 "sentencia": "SelectStmt", "formateado": null, "avisos": [], "fingerprint": "fp", "tablas": ["a"],
+                 "hallazgos": [], "categoria": "DQL", "explain": true, "motivo": "DQL: ...", "parametros": [1],
+                 "plan": {"modo": "GENERIC_PLAN", "parametros": [1], "coste": 8.29, "error": null, "linea": null,
+                          "columna": null, "marca": null, "nodos": [{"nivel": 0, "tipo": "Index Scan", "relacion": "a",
+                          "indice": "a_pkey", "coste_inicio": 0.29, "coste_total": 8.29, "filas": 1, "ancho": 36,
+                          "detalles": ["Index Cond: (id = $1)"]}]}}
+                """, AnalisisConsulta.class);
+        org.junit.jupiter.api.Assertions.assertEquals(List.of(1), r.parametros());
+        var nodo = r.plan().nodos().get(0);
+        org.junit.jupiter.api.Assertions.assertEquals(0.29, nodo.costeInicio());
+        org.junit.jupiter.api.Assertions.assertEquals(8.29, nodo.costeTotal());
+        org.junit.jupiter.api.Assertions.assertEquals("a_pkey", nodo.indice());
     }
 
     @Test

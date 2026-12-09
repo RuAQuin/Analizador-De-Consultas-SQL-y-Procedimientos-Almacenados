@@ -40,7 +40,7 @@ def test_sin_bbdd_no_hace_falta_el_servidor():
                          "marca": None, "sentencia": "SelectStmt", "formateado": "SELECT 1", "avisos": [],
                          "tablas": [], "hallazgos": [], "categoria": "DQL", "explain": False,
                          "motivo": "DQL: admitiría EXPLAIN, pero no hay BBDD objetivo donde ejecutarlo: solo análisis "
-                                   "estático"}
+                                   "estático", "parametros": [], "plan": None}
 
 
 def test_bbdd_vacia_es_sin_bbdd():

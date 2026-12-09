@@ -18,8 +18,8 @@ from .plano_datos import (FICHERO_DUMP, Conexion, analizar_bbdd, analizar_depend
                           formar_arboles, generar_prototipo, insertar_datos,
                           listar_registro, ordenar_arboles, parsear_ddl, probar_servidor, progreso_insercion,
                           restaurar_bbdd)
-from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar, marca_error, parsear,
-                              revisar_destino)
+from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar, marca_error, parametros,
+                              parsear, plan_generico, revisar_destino)
 from .plano_datos.ddl import linea_columna
 
 app = FastAPI(title="SQL Analyzer API", version="0.1.0")
@@ -496,6 +496,36 @@ class HallazgoDto(BaseModel):
     columna: int | None = None
     marca: str | None = None
 
+# Parte 5. Un nodo del plan de ejecución (Seq Scan, Index Scan, Hash Join...).
+class NodoPlanDto(BaseModel):
+    # Profundidad en el árbol: 0 es la raíz.
+    nivel: int
+    tipo: str
+    relacion: str | None = None
+    indice: str | None = None
+    coste_inicio: float
+    coste_total: float
+    filas: int
+    ancho: int
+    detalles: list[str] = []
+
+
+# Parte 5. Plan de ejecución obtenido con EXPLAIN.
+class PlanDto(BaseModel):
+    # GENERIC_PLAN (parte 5).
+    modo: str
+    # Parámetros de la consulta ($1, $2...).
+    parametros: list[int] = []
+    # Coste total estimado (el de la raíz).
+    coste: float | None = None
+    nodos: list[NodoPlanDto] = []
+    # Si no se ha podido obtener: por qué y, si PostgreSQL lo indica, dónde (línea, columna y marca «^»).
+    error: str | None = None
+    linea: int | None = None
+    columna: int | None = None
+    marca: str | None = None
+
+
 # Resultado del análisis.
 class RespuestaConsulta(BaseModel):
     valido: bool
@@ -524,6 +554,10 @@ class RespuestaConsulta(BaseModel):
     explain: bool = False
     # Por qué.
     motivo: str | None = None
+    # Parte 5. Parámetros de la consulta ($1, $2...): con ellos se usa EXPLAIN (GENERIC_PLAN).
+    parametros: list[int] = []
+    # Plan de ejecución. None si no se ha hecho EXPLAIN (o la consulta no tiene parámetros: parte 6).
+    plan: PlanDto | None = None
 
 
 @app.post("/analisis", response_model=RespuestaConsulta)
@@ -531,9 +565,10 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     """Módulo 2. Parte 2: ¿parsea con pglast? Si no, error de sintaxis (y no se conecta con la BBDD); si sí, el
     SQL formateado. Parte 3: análisis estático (fingerprint, tablas y malas prácticas), sin tocar la BBDD.
     Parte 1: comprueba la BBDD objetivo (registrada en el módulo 1 y existente). Parte 4: ¿SELECT o DML? Si lo es
-    y hay BBDD objetivo, se hará EXPLAIN; si no, solo análisis estático.
+    y hay BBDD objetivo, se hará EXPLAIN; si no, solo análisis estático. Parte 5: si tiene parámetros ($1...),
+    EXPLAIN (GENERIC_PLAN) en la BBDD objetivo, sin ejecutarla.
 
-    Las partes siguientes (EXPLAIN y recomendaciones) completan la respuesta."""
+    Las partes siguientes (EXPLAIN ANALYZE y recomendaciones) completan la respuesta."""
     # Parseo de la petición
     parseo = parsear(peticion.sql, peticion.formatear)
     if not parseo.valido:
@@ -551,12 +586,30 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     aviso = aviso_tipo(parseo.sentencia.stmt, peticion.tipo)
     # Se añade el aviso de error de tipo.
     avisos = parseo.avisos + ([aviso] if aviso else [])
+    # Parte 5. ¿Tiene parámetros ($1...)? Si se hace EXPLAIN, plan genérico sin ejecutar la consulta.
+    numeros = parametros(parseo.sentencia.stmt)
+    plan = None
+    if clasificacion.explain and numeros:
+        plan = _plan(peticion.sql, plan_generico(peticion.sql, numeros, destino.bbdd, destino.version, con))
     # Resultado del análisis.
     return RespuestaConsulta(valido=destino.valido, errores=_errores(destino.errores), tipo=peticion.tipo,
                              bbdd=destino.bbdd, version=destino.version, sentencia=parseo.tipo,
                              formateado=parseo.formateado, avisos=avisos, fingerprint=estatico.fingerprint,
                              tablas=estatico.tablas, hallazgos=hallazgos, categoria=clasificacion.categoria,
-                             explain=clasificacion.explain, motivo=clasificacion.motivo)
+                             explain=clasificacion.explain, motivo=clasificacion.motivo, parametros=numeros,
+                             plan=plan)
+
+
+def _plan(sql: str, p) -> PlanDto:
+    """Plan de la parte 5 para la respuesta, con la línea, la columna y la marca del error si se conoce."""
+    linea = columna = marca = None
+    # Existe error y se conoce su ubicación.
+    if p.posicion is not None:
+        linea, columna = linea_columna(sql, p.posicion)
+        marca = marca_error(sql, p.posicion)
+    return PlanDto(modo=p.modo, parametros=p.parametros, coste=p.coste,
+                   nodos=[NodoPlanDto(**vars(n)) for n in p.nodos], error=p.error, linea=linea, columna=columna,
+                   marca=marca)
 
 
 def _hallazgo(sql: str, h) -> HallazgoDto:

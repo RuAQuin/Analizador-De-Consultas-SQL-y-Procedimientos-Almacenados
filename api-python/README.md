@@ -59,7 +59,7 @@ uvicorn sqlanalyzer_api.app:app --reload
 | GET | `/bbdd/dumps/{fichero}` | Paso 8.1: descarga un dump |
 | POST | `/bbdd/servidor/probar` | Paso 9: prueba la conexión con el PostgreSQL de otro equipo de la red |
 | POST | `/bbdd/restaurar` | Paso 9: restaura el respaldo del paso 8 en el PostgreSQL de otro equipo |
-| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 4: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo y si admite EXPLAIN) |
+| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 5: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN y plan genérico con parámetros) |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -398,7 +398,7 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 | 2. ¿Parsea con pglast? → error de sintaxis; SQL formateado | Hecho |
 | 3. Análisis estático con pglast | Hecho |
 | 4. ¿DQL o DML? → admite explain | Hecho |
-| 5. Parámetros (`ParamRef`) → `EXPLAIN (GENERIC_PLAN)` | Pendiente |
+| 5. Parámetros (`ParamRef`) → `EXPLAIN (GENERIC_PLAN)` | Hecho |
 | 6. Valores (`A_Const`) → `EXPLAIN (ANALYZE, BUFFERS)` | Pendiente |
 | 7. Motor de reglas y recomendaciones | Pendiente |
 
@@ -482,6 +482,26 @@ ejemplo, *«DQL: admitiría EXPLAIN, pero no hay BBDD objetivo donde ejecutarlo:
 elegido (consulta o procedimiento) no coincide con la sentencia, se añade un aviso en `avisos`. Esta clasificación
 dice si una sentencia **admite** EXPLAIN, no si es seguro ejecutarla con EXPLAIN ANALYZE (una CTE con `DELETE` o
 `nextval()` tienen efectos): eso es de la parte 6.
+
+**Parte 5, parámetros → `EXPLAIN (GENERIC_PLAN)`** (`plano_consultas/plan.py`). Un visitor de pglast recoge los
+`ParamRef` (`$1`, `$2`...) de la sentencia, también en subconsultas y CTE (un `'$1'` dentro de un texto no cuenta);
+se devuelven en `parametros`. Si admite EXPLAIN (parte 4) **y** tiene parámetros, no hay valores con los que
+ejecutarla, así que se pide a PostgreSQL (≥ 16) el plan genérico, válido para cualquier valor:
+`EXPLAIN (GENERIC_PLAN, FORMAT JSON)`. La consulta **no se ejecuta** (tampoco un `DELETE`), y además se planifica
+en una transacción `READ ONLY` con `statement_timeout` de 10 s que siempre se deshace. El árbol del plan se aplana
+en `plan.nodos` (nivel, tipo de nodo, relación y alias, índice, coste de inicio y total, filas y ancho estimados, y
+detalles como `Index Cond`, `Filter`, `Hash Cond`...); `plan.coste` es el coste total de la raíz:
+
+```json
+"parametros": [1],
+"plan": {"modo": "GENERIC_PLAN", "parametros": [1], "coste": 8.3, "error": null, "linea": null, "columna": null,
+         "marca": null, "nodos": [{"nivel": 0, "tipo": "Index Scan", "relacion": "a", "indice": "a_pkey",
+         "coste_inicio": 0.29, "coste_total": 8.3, "filas": 1, "ancho": 9, "detalles": ["Index Cond: (id = $1)"]}]}
+```
+
+Si PostgreSQL no puede planificarla (tabla o columna que no existe, tipos...), `plan.error` lo explica con la
+línea, columna y marca de la posición en el SQL original. Sin parámetros, `plan` es `null`: la consulta tiene sus
+valores y su plan será el de `EXPLAIN (ANALYZE, BUFFERS)` (parte 6).
 
 **Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
 no se conecta al servidor. Con `bbdd`, la API comprueba que:

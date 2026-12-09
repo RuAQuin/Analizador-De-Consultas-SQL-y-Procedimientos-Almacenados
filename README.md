@@ -6,7 +6,7 @@ Burgos). Tiene tres módulos:
 | Módulo | Qué hace | Estado |
 |--------|----------|--------|
 | 1. Generación de BBDD | A partir de un DDL y del número de filas de cada tabla, crea la BBDD en PostgreSQL, la llena de datos, la analiza (ANALYZE), la exporta con `pg_dump` y la registra como BBDD objetivo. Opcionalmente, la restaura en el PostgreSQL de otro equipo | Hecho |
-| 2. Análisis de consultas | Análisis estático con pglast, EXPLAIN, formato SQL y recomendaciones | En curso: partes 1 (SQL y BBDD objetivo), 2 (error de sintaxis y SQL formateado), 3 (análisis estático) y 4 (¿SELECT o DML?) |
+| 2. Análisis de consultas | Análisis estático con pglast, EXPLAIN, formato SQL y recomendaciones | En curso: partes 1 (SQL y BBDD objetivo), 2 (error de sintaxis y SQL formateado), 3 (análisis estático), 4 (¿SELECT o DML?) y 5 (parámetros → plan genérico) |
 | 3. Logs JPA/Hibernate | Cargar un `.txt` de logs, extraer las consultas y analizarlas | Pendiente (solo la subida del fichero) |
 
 ## Arquitectura

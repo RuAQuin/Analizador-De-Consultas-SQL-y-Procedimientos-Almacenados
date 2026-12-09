@@ -83,6 +83,9 @@
                 <dd class="code" th:text="${#lists.isEmpty(resultado.tablas)} ? '—' : ${#strings.listJoin(resultado.tablas, ', ')}">clientes, pedidos</dd>
                 <dt>Fingerprint</dt>
                 <dd class="code" th:text="${resultado.fingerprint}">a92b7441ab59fa7b</dd>
+                <!-- Parte 5: parámetros ($1...) de la consulta. -->
+                <dt>Parámetros</dt>
+                <dd class="code" th:text="${#lists.isEmpty(resultado.parametros)} ? '— (tiene sus valores)' : ${resultado.listaParametros()}">$1, $2</dd>
             </dl>
         </section>
 
@@ -112,10 +115,48 @@
             </article>
             <article class="panel">
                 <h2 class="panel-title">Explain Plan</h2>
-                <!-- Parte 4: se dice si habrá plan de ejecución (partes 5 y 6) o por qué no. -->
-                <div class="empty" th:if="${resultado != null and resultado.categoria != null}"
-                     th:text="${resultado.explain} ? 'Admite EXPLAIN: el plan de ejecución aparecerá aquí.' : ${resultado.motivo}">
-                    Admite EXPLAIN: el plan de ejecución aparecerá aquí.</div>
+                <!-- Parte 4: si no admite EXPLAIN, por qué. -->
+                <div class="empty" th:if="${resultado != null and resultado.categoria != null and !resultado.explain}"
+                     th:text="${resultado.motivo}">DDL: ... solo análisis estático</div>
+                <!-- Parte 5: con parámetros ($1...), el plan genérico sin ejecutar la consulta. -->
+                <div th:if="${resultado != null and resultado.explain and resultado.plan != null}" th:with="p=${resultado.plan}">
+                    <p class="clasificacion">
+                        <span class="etiqueta" th:text="|EXPLAIN (${p.modo})|">EXPLAIN (GENERIC_PLAN)</span>
+                        <span class="muted" th:text="|Plan genérico para cualquier valor de ${resultado.listaParametros()}: la consulta no se ha ejecutado.|">
+                            Plan genérico para cualquier valor de $1: la consulta no se ha ejecutado.</span>
+                    </p>
+                    <!-- No se ha podido planificar (tabla o columna que no existe...): el error y dónde. -->
+                    <div class="alert alert-error" th:if="${p.error != null}" role="alert">
+                        <p th:text="${p.error}">PostgreSQL no ha podido planificar la consulta: ...</p>
+                        <p class="muted" th:if="${p.linea != null}" th:text="|Línea ${p.linea}, columna ${p.columna}:|">Línea 2, columna 6:</p>
+                        <pre class="code-block" th:if="${p.marca != null}" th:text="${p.marca}">from no_existe
+     ^</pre>
+                    </div>
+                    <div th:if="${p.error == null}">
+                        <p class="muted" th:text="|Coste total estimado: ${#numbers.formatDecimal(p.coste, 1, 'POINT', 2, 'COMMA')}|">Coste total estimado: 8,29</p>
+                        <div class="tabla-scroll">
+                            <table class="table plan">
+                                <thead><tr><th>Nodo</th><th>Coste (inicio … total)</th><th>Filas est.</th><th>Ancho</th></tr></thead>
+                                <tbody>
+                                    <tr th:each="n : ${p.nodos}">
+                                        <td th:class="${n.claseNivel()}">
+                                            <strong th:text="${n.tipo}">Index Scan</strong>
+                                            <span class="code" th:if="${n.indice != null}" th:text="|usando ${n.indice}|">usando a_pkey</span>
+                                            <span class="code" th:if="${n.relacion != null}" th:text="|en ${n.relacion}|">en a</span>
+                                            <small class="muted plan-detalle" th:each="d : ${n.detalles}" th:text="${d}">Index Cond: (id = $1)</small>
+                                        </td>
+                                        <td class="code" th:text="|${#numbers.formatDecimal(n.costeInicio, 1, 'POINT', 2, 'COMMA')} … ${#numbers.formatDecimal(n.costeTotal, 1, 'POINT', 2, 'COMMA')}|">0,29 … 8,30</td>
+                                        <td th:text="${n.filas}">1</td>
+                                        <td th:text="${n.ancho}">36</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <!-- Sin parámetros: tiene sus valores y se ejecutará con EXPLAIN (ANALYZE, BUFFERS) (parte 6). -->
+                <div class="empty" th:if="${resultado != null and resultado.explain and resultado.plan == null}">
+                    Sin parámetros ($1...): la consulta tiene sus valores y su plan se obtendrá con EXPLAIN (ANALYZE, BUFFERS) (parte 6).</div>
                 <div class="empty" th:if="${resultado == null or resultado.categoria == null}">Sin resultados todavía.</div>
             </article>
             <article class="panel">
