@@ -118,14 +118,20 @@
                 <!-- Parte 4: si no admite EXPLAIN, por qué. -->
                 <div class="empty" th:if="${resultado != null and resultado.categoria != null and !resultado.explain}"
                      th:text="${resultado.motivo}">DDL: ... solo análisis estático</div>
-                <!-- Parte 5: con parámetros ($1...), el plan genérico sin ejecutar la consulta. -->
+                <!-- Partes 5 y 6: el plan de ejecución. Con parámetros ($1...), el genérico sin ejecutar la consulta;
+                     sin parámetros, el real con EXPLAIN (ANALYZE, BUFFERS), que la ejecuta y la deshace, o el estimado
+                     (EXPLAIN) si no se permite o tiene efectos que el ROLLBACK no deshace. -->
                 <div th:if="${resultado != null and resultado.explain and resultado.plan != null}" th:with="p=${resultado.plan}">
                     <p class="clasificacion">
-                        <span class="etiqueta" th:text="|EXPLAIN (${p.modo})|">EXPLAIN (GENERIC_PLAN)</span>
-                        <span class="muted" th:text="|Plan genérico para cualquier valor de ${resultado.listaParametros()}: la consulta no se ha ejecutado.|">
+                        <span class="etiqueta" th:classappend="${p.modo == 'EXPLAIN'} ? 'etiqueta-info'" th:text="${p.etiqueta()}">EXPLAIN (GENERIC_PLAN)</span>
+                        <span class="muted" th:if="${p.modo == 'GENERIC_PLAN'}" th:text="|Plan genérico para cualquier valor de ${resultado.listaParametros()}: la consulta no se ha ejecutado.|">
                             Plan genérico para cualquier valor de $1: la consulta no se ha ejecutado.</span>
+                        <span class="muted" th:if="${p.analyze()}"
+                              th:text="${p.soloLectura} ? 'Ejecutada en solo lectura y deshecha (ROLLBACK): no se ha modificado nada.' : 'Ejecutada y deshecha (ROLLBACK): ningún cambio se ha guardado.'">
+                            Ejecutada y deshecha (ROLLBACK): ningún cambio se ha guardado.</span>
+                        <span class="muted" th:if="${p.modo == 'EXPLAIN'}" th:text="${p.motivo}">«Permitir EXPLAIN ANALYZE» está desmarcado: plan estimado, la consulta no se ha ejecutado.</span>
                     </p>
-                    <!-- No se ha podido planificar (tabla o columna que no existe...): el error y dónde. -->
+                    <!-- No se ha podido planificar o ejecutar (tabla o columna que no existe...): el error y dónde. -->
                     <div class="alert alert-error" th:if="${p.error != null}" role="alert">
                         <p th:text="${p.error}">PostgreSQL no ha podido planificar la consulta: ...</p>
                         <p class="muted" th:if="${p.linea != null}" th:text="|Línea ${p.linea}, columna ${p.columna}:|">Línea 2, columna 6:</p>
@@ -134,9 +140,16 @@
                     </div>
                     <div th:if="${p.error == null}">
                         <p class="muted" th:text="|Coste total estimado: ${#numbers.formatDecimal(p.coste, 1, 'POINT', 2, 'COMMA')}|">Coste total estimado: 8,29</p>
+                        <!-- Parte 6: tiempos reales de planificación y de ejecución. -->
+                        <p class="muted" th:if="${p.analyze()}"
+                           th:text="|Planificación: ${#numbers.formatDecimal(p.tiempoPlanificacion, 1, 'POINT', 3, 'COMMA')} ms · Ejecución: ${#numbers.formatDecimal(p.tiempoEjecucion, 1, 'POINT', 3, 'COMMA')} ms|">
+                            Planificación: 0,120 ms · Ejecución: 0,045 ms</p>
                         <div class="tabla-scroll">
                             <table class="table plan">
-                                <thead><tr><th>Nodo</th><th>Coste (inicio … total)</th><th>Filas est.</th><th>Ancho</th></tr></thead>
+                                <thead><tr>
+                                    <th>Nodo</th><th>Coste (inicio … total)</th><th>Filas est.</th><th>Ancho</th>
+                                    <th:block th:if="${p.analyze()}"><th>Filas reales × bucles</th><th>Tiempo real (ms)</th><th>Bloques (memoria / disco)</th></th:block>
+                                </tr></thead>
                                 <tbody>
                                     <tr th:each="n : ${p.nodos}">
                                         <td th:class="${n.claseNivel()}">
@@ -148,15 +161,28 @@
                                         <td class="code" th:text="|${#numbers.formatDecimal(n.costeInicio, 1, 'POINT', 2, 'COMMA')} … ${#numbers.formatDecimal(n.costeTotal, 1, 'POINT', 2, 'COMMA')}|">0,29 … 8,30</td>
                                         <td th:text="${n.filas}">1</td>
                                         <td th:text="${n.ancho}">36</td>
+                                        <!-- Parte 6: lo real. Si la estimación de filas se equivoca ×10 o más, se marca. -->
+                                        <th:block th:if="${p.analyze()}">
+                                            <td th:if="${n.noEjecutado()}" colspan="3" class="muted">No se ha llegado a ejecutar</td>
+                                            <th:block th:unless="${n.noEjecutado()}">
+                                                <td>
+                                                    <span th:text="|${#numbers.formatDecimal(n.filasReales, 1, 'POINT', 0, 'COMMA')} × ${n.bucles}|">99 × 1</span>
+                                                    <span class="etiqueta etiqueta-aviso" th:if="${n.desviado()}"
+                                                          th:title="|La estimación (${n.filas}) se equivoca ×${#numbers.formatDecimal(n.desviacion, 1, 'POINT', 1, 'COMMA')}|"
+                                                          th:text="|×${#numbers.formatDecimal(n.desviacion, 1, 'POINT', 0, 'COMMA')}|">×12</span>
+                                                </td>
+                                                <td class="code" th:text="${#numbers.formatDecimal(n.tiempo, 1, 'POINT', 3, 'COMMA')}">0,031</td>
+                                                <td class="code" th:text="|${n.bloquesMemoria} / ${n.bloquesDisco}|">3 / 0</td>
+                                            </th:block>
+                                        </th:block>
                                     </tr>
                                 </tbody>
                             </table>
                         </div>
+                        <p class="muted" th:if="${p.analyze() and #lists.contains(p.nodos.![desviado()], true)}">
+                            <span class="etiqueta etiqueta-aviso">×N</span> La estimación de filas se equivoca N veces o más (×10): las estadísticas pueden estar desactualizadas.</p>
                     </div>
                 </div>
-                <!-- Sin parámetros: tiene sus valores y se ejecutará con EXPLAIN (ANALYZE, BUFFERS) (parte 6). -->
-                <div class="empty" th:if="${resultado != null and resultado.explain and resultado.plan == null}">
-                    Sin parámetros ($1...): la consulta tiene sus valores y su plan se obtendrá con EXPLAIN (ANALYZE, BUFFERS) (parte 6).</div>
                 <div class="empty" th:if="${resultado == null or resultado.categoria == null}">Sin resultados todavía.</div>
             </article>
             <article class="panel">

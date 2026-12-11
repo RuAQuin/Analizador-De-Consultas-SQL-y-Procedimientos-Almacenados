@@ -19,7 +19,7 @@ from .plano_datos import (FICHERO_DUMP, Conexion, analizar_bbdd, analizar_depend
                           listar_registro, ordenar_arboles, parsear_ddl, probar_servidor, progreso_insercion,
                           restaurar_bbdd)
 from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar, marca_error, parametros,
-                              parsear, plan_generico, revisar_destino)
+                              parsear, plan_generico, plan_real, revisar_destino)
 from .plano_datos.ddl import linea_columna
 
 app = FastAPI(title="SQL Analyzer API", version="0.1.0")
@@ -482,6 +482,8 @@ class PeticionConsulta(BaseModel):
     formatear: bool = True
     # Hacer el análisis estático con pglast (parte 3).
     estatico: bool = True
+    # Parte 6: permitir EXPLAIN ANALYZE (ejecuta la consulta y la deshace). False: solo el plan estimado.
+    analyze: bool = True
 
 
 # Mala práctica estructural detectada por el análisis estático (parte 3).
@@ -508,12 +510,30 @@ class NodoPlanDto(BaseModel):
     filas: int
     ancho: int
     detalles: list[str] = []
+    # Parte 6, solo con EXPLAIN ANALYZE: tiempo real (ms, por bucle)
+    tiempo: float | None = None
+    # Filas reales (por bucle)
+    filas_reales: float | None = None
+    # Bucles
+    bucles: int | None = None
+    # Bloques leídos de memoria y de disco
+    bloques_memoria: int | None = None
+    bloques_disco: int | None = None
+    # Cuántas veces se equivoca la estimación de filas (≥ 1)
+    desviacion: float | None = None
 
 
-# Parte 5. Plan de ejecución obtenido con EXPLAIN.
+# Partes 5 y 6. Plan de ejecución obtenido con EXPLAIN.
 class PlanDto(BaseModel):
-    # GENERIC_PLAN (parte 5).
+    # GENERIC_PLAN (parte 5), ANALYZE o EXPLAIN (parte 6).
     modo: str
+    # Parte 6: por qué se ha elegido este modo (casilla desmarcada, efectos que no se deshacen...).
+    motivo: str | None = None
+    # Parte 6, solo con ANALYZE: si se ha ejecutado en solo lectura.
+    solo_lectura: bool | None = None
+    # Tiempos de planificación y ejecución (ms).
+    tiempo_planificacion: float | None = None
+    tiempo_ejecucion: float | None = None
     # Parámetros de la consulta ($1, $2...).
     parametros: list[int] = []
     # Coste total estimado (el de la raíz).
@@ -566,9 +586,10 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     SQL formateado. Parte 3: análisis estático (fingerprint, tablas y malas prácticas), sin tocar la BBDD.
     Parte 1: comprueba la BBDD objetivo (registrada en el módulo 1 y existente). Parte 4: ¿SELECT o DML? Si lo es
     y hay BBDD objetivo, se hará EXPLAIN; si no, solo análisis estático. Parte 5: si tiene parámetros ($1...),
-    EXPLAIN (GENERIC_PLAN) en la BBDD objetivo, sin ejecutarla.
+    EXPLAIN (GENERIC_PLAN) en la BBDD objetivo, sin ejecutarla. Parte 6: sin parámetros, EXPLAIN (ANALYZE, BUFFERS),
+    que la ejecuta y siempre la deshace (o solo EXPLAIN si no se permite o tiene efectos que no se deshacen).
 
-    Las partes siguientes (EXPLAIN ANALYZE y recomendaciones) completan la respuesta."""
+    La parte 7 (recomendaciones) completará la respuesta."""
     # Parseo de la petición
     parseo = parsear(peticion.sql, peticion.formatear)
     if not parseo.valido:
@@ -591,6 +612,11 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     plan = None
     if clasificacion.explain and numeros:
         plan = _plan(peticion.sql, plan_generico(peticion.sql, numeros, destino.bbdd, destino.version, con))
+    # Parte 6. Sin parámetros, tiene sus valores: EXPLAIN (ANALYZE, BUFFERS), que la ejecuta y la deshace (o solo
+    # EXPLAIN si el usuario no lo permite o tiene efectos que el ROLLBACK no deshace).
+    elif clasificacion.explain:
+        plan = _plan(peticion.sql, plan_real(peticion.sql, parseo.sentencia.stmt, clasificacion.categoria,
+                                             peticion.analyze, destino.bbdd, con))
     # Resultado del análisis.
     return RespuestaConsulta(valido=destino.valido, errores=_errores(destino.errores), tipo=peticion.tipo,
                              bbdd=destino.bbdd, version=destino.version, sentencia=parseo.tipo,
@@ -601,15 +627,17 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
 
 
 def _plan(sql: str, p) -> PlanDto:
-    """Plan de la parte 5 para la respuesta, con la línea, la columna y la marca del error si se conoce."""
+    """Plan de las partes 5 y 6 para la respuesta, con la línea, la columna y la marca del error si se conoce."""
     linea = columna = marca = None
     # Existe error y se conoce su ubicación.
     if p.posicion is not None:
         linea, columna = linea_columna(sql, p.posicion)
         marca = marca_error(sql, p.posicion)
-    return PlanDto(modo=p.modo, parametros=p.parametros, coste=p.coste,
-                   nodos=[NodoPlanDto(**vars(n)) for n in p.nodos], error=p.error, linea=linea, columna=columna,
-                   marca=marca)
+    return PlanDto(modo=p.modo, motivo=p.motivo, solo_lectura=p.solo_lectura,
+                   tiempo_planificacion=p.tiempo_planificacion, tiempo_ejecucion=p.tiempo_ejecucion,
+                   parametros=p.parametros, coste=p.coste,
+                   nodos=[NodoPlanDto(**vars(n), desviacion=n.desviacion) for n in p.nodos], error=p.error,
+                   linea=linea, columna=columna, marca=marca)
 
 
 def _hallazgo(sql: str, h) -> HallazgoDto:

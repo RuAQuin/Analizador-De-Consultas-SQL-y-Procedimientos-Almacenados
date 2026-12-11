@@ -150,10 +150,10 @@ def test_dml_con_parametros_se_planifica_sin_ejecutarse(con_bbdd):
 
 
 @postgres
-def test_sin_parametros_no_se_conecta_a_planificar(con_bbdd):
+def test_sin_parametros_no_hay_plan_generico(con_bbdd):
     con, nombre = con_bbdd
     r = analizar({"sql": "select * from a where id = 1", "bbdd": nombre}, con)
-    assert r["explain"] is True and r["parametros"] == [] and r["plan"] is None   # parte 6
+    assert r["explain"] is True and r["parametros"] == [] and r["plan"]["modo"] == "ANALYZE"   # parte 6
 
 
 @postgres

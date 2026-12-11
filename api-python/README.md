@@ -59,7 +59,7 @@ uvicorn sqlanalyzer_api.app:app --reload
 | GET | `/bbdd/dumps/{fichero}` | Paso 8.1: descarga un dump |
 | POST | `/bbdd/servidor/probar` | Paso 9: prueba la conexión con el PostgreSQL de otro equipo de la red |
 | POST | `/bbdd/restaurar` | Paso 9: restaura el respaldo del paso 8 en el PostgreSQL de otro equipo |
-| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 5: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN y plan genérico con parámetros) |
+| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 6: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros y EXPLAIN ANALYZE con valores) |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -399,11 +399,11 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 | 3. Análisis estático con pglast | Hecho |
 | 4. ¿DQL o DML? → admite explain | Hecho |
 | 5. Parámetros (`ParamRef`) → `EXPLAIN (GENERIC_PLAN)` | Hecho |
-| 6. Valores (`A_Const`) → `EXPLAIN (ANALYZE, BUFFERS)` | Pendiente |
+| 6. Valores (`A_Const`) → `EXPLAIN (ANALYZE, BUFFERS)` | Hecho |
 | 7. Motor de reglas y recomendaciones | Pendiente |
 
 `POST /analisis` recibe `{"sql": "...", "tipo": "CONSULTA" | "PROCEDIMIENTO", "bbdd": "tienda" | null,
-"estatico": true, "formatear": true}` y responde 200 (422 si el SQL está vacío, pasa de 50 000 caracteres o el
+"estatico": true, "formatear": true, "analyze": true}` y responde 200 (422 si el SQL está vacío, pasa de 50 000 caracteres o el
 tipo no es uno de los dos):
 
 ```json
@@ -500,8 +500,27 @@ detalles como `Index Cond`, `Filter`, `Hash Cond`...); `plan.coste` es el coste 
 ```
 
 Si PostgreSQL no puede planificarla (tabla o columna que no existe, tipos...), `plan.error` lo explica con la
-línea, columna y marca de la posición en el SQL original. Sin parámetros, `plan` es `null`: la consulta tiene sus
-valores y su plan será el de `EXPLAIN (ANALYZE, BUFFERS)` (parte 6).
+línea, columna y marca de la posición en el SQL original. Sin parámetros, la consulta tiene sus valores: parte 6.
+
+**Parte 6, valores → `EXPLAIN (ANALYZE, BUFFERS)`** (`plan_real` en `plano_consultas/plan.py`). Sin `$n`, la
+consulta se puede ejecutar para obtener el plan **real**. EXPLAIN ANALYZE la ejecuta de verdad (también un
+`DELETE`), así que se hace siempre dentro de una transacción que termina en `ROLLBACK`, con `statement_timeout`
+de 10 s y `lock_timeout` de 5 s. Un DQL que no escribe ni bloquea filas (sin CTE con DML ni `FOR UPDATE`) se ejecuta
+además en `READ ONLY`: si una función intenta escribir, PostgreSQL da error y no se modifica nada. Qué se hace:
+
+| Situación | `plan.modo` | ¿Se ejecuta? |
+|-----------|-------------|--------------|
+| `"analyze": false` (casilla «Permitir EXPLAIN ANALYZE» desmarcada) | `EXPLAIN` (plan estimado) | No |
+| Usa funciones cuyos efectos no deshace el `ROLLBACK`: `nextval()`/`setval()` (las secuencias no vuelven atrás), bloqueos consultivos de sesión, `dblink*`, `lo_import`/`lo_export`, `pg_terminate_backend()`, `pg_stat_reset*()`... | `EXPLAIN` | No |
+| `INSERT`/`MERGE` en una tabla con columnas `serial` o `identity` (su valor por defecto llama a `nextval()`) | `EXPLAIN` | No |
+| Resto | `ANALYZE` | Sí, y se deshace |
+
+`plan.motivo` dice por qué cuando no se ejecuta. Con `ANALYZE` se añaden `plan.solo_lectura`,
+`plan.tiempo_planificacion` y `plan.tiempo_ejecucion` (ms), y en cada nodo `tiempo` (ms por bucle),
+`filas_reales` (por bucle), `bucles` (0: no se ha llegado a ejecutar), `bloques_memoria` y `bloques_disco`
+(bloques de 8 kB leídos de la caché de PostgreSQL o del disco) y `desviacion`: cuántas veces se equivoca la
+estimación de filas (la WebApp lo marca desde ×10). Las filas que devuelve la consulta no se leen: EXPLAIN ANALYZE
+las descarta.
 
 **Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
 no se conecta al servidor. Con `bbdd`, la API comprueba que:

@@ -8,8 +8,8 @@ from .entrada import MAX_SQL, Destino, revisar_destino
 from .parseo import Parseo, marca_error, parsear
 from .estatico import Estatico, Hallazgo, analizar_estatico
 from .clasificacion import Clasificacion, aviso_tipo, categoria, clasificar
-from .plan import NodoPlan, Plan, parametros, plan_generico
+from .plan import NodoPlan, Plan, parametros, plan_generico, plan_real
 
 __all__ = ["MAX_SQL", "Clasificacion", "Destino", "Estatico", "Hallazgo", "NodoPlan", "Parseo", "Plan",
            "analizar_estatico", "aviso_tipo", "categoria", "clasificar", "marca_error", "parametros", "parsear",
-           "plan_generico", "revisar_destino"]
+           "plan_generico", "plan_real", "revisar_destino"]

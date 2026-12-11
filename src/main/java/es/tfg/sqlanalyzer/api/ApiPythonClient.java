@@ -100,9 +100,12 @@ public class ApiPythonClient {
 
     // Módulo 2: análisis de una consulta o procedimiento sobre la BBDD objetivo «bbdd» (null: solo análisis estático).
     // «estatico»: hacer el análisis estático con pglast. «formatear»: devolver también el SQL formateado con pglast.
-    public AnalisisConsulta analizarConsulta(String sql, String tipo, String bbdd, boolean estatico, boolean formatear) {
+    // «analyze» (parte 6): permitir EXPLAIN ANALYZE, que ejecuta la consulta (y la deshace); false: plan estimado.
+    public AnalisisConsulta analizarConsulta(String sql, String tipo, String bbdd, boolean estatico, boolean formatear,
+                                             boolean analyze) {
+        // Crea un mapa con los parámetros de la consulta y lo envía a la API Python para obtener el análisis de la consulta.
         Map<String, Object> cuerpo = new HashMap<>(Map.of("sql", sql, "tipo", tipo, "estatico", estatico,
-                "formatear", formatear));
+                "formatear", formatear, "analyze", analyze));
         cuerpo.put("bbdd", bbdd); // Map.of no admite null.
         return post("/analisis", cuerpo, AnalisisConsulta.class);
     }

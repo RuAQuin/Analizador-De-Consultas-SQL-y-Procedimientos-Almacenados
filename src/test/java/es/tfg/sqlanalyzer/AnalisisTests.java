@@ -119,7 +119,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Con su BBDD: se envía a la API y se muestra el resultado en la misma página.
     void analizaConSuBbdd() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true)).thenReturn(recibido("CONSULTA", "mia"));
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true)).thenReturn(recibido("CONSULTA", "mia"));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(status().isOk())
@@ -131,12 +131,12 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Sin BBDD («Ninguna»): se envía null y solo habrá análisis estático. El tipo llega a la API.
     void sinBbddSoloAnalisisEstatico() throws Exception {
-        when(api.analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true, true)).thenReturn(recibido("PROCEDIMIENTO", null));
+        when(api.analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true, true, true)).thenReturn(recibido("PROCEDIMIENTO", null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "CALL p()").param("tipo", "PROCEDIMIENTO").param("bbddDestino", ""))
            .andExpect(content().string(containsString(
                    "SQL correcto (procedimiento, SelectStmt) sin BBDD objetivo: solo análisis estático.")));
-        verify(api).analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true, true);
+        verify(api).analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true, true, true);
     }
 
     @Test
@@ -150,14 +150,14 @@ class AnalisisTests {
                .andExpect(model().attributeHasFieldErrors("form", "bbddDestino"))
                .andExpect(content().string(containsString("Elige una de tus BBDD objetivo del módulo 1")));
         }
-        verify(api, never()).analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean());
+        verify(api, never()).analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean());
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Si la API rechaza la BBDD (por ejemplo, se ha borrado justo antes), se muestra su motivo.
     void erroresDeLaApiSeMuestran() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true)).thenReturn(conError(
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true)).thenReturn(conError(
                 new ErrorDdl("«mia» está en el registro, pero ya no existe en el servidor", null, null), null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -170,7 +170,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // API parada al analizar: aviso, y el SQL escrito se conserva.
     void apiNoDisponibleAlAnalizar() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenThrow(new ApiNoDisponibleException("No se ha podido contactar con la API Python", null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 42").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -194,7 +194,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 2: error de sintaxis con su posición y la línea marcada con «^».
     void errorDeSintaxisConPosicionYMarca() throws Exception {
-        when(api.analizarConsulta("SELECT * FORM clientes", "CONSULTA", null, true, true)).thenReturn(conError(
+        when(api.analizarConsulta("SELECT * FORM clientes", "CONSULTA", null, true, true, true)).thenReturn(conError(
                 new ErrorDdl("Error de sintaxis: syntax error at or near \"FORM\"", 1, 10),
                 "SELECT * FORM clientes\n         ^"));
         mvc.perform(post("/analisis").with(csrf())
@@ -208,7 +208,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 2: el SQL formateado se muestra en su panel, escapado (el SQL puede llevar «<»).
     void sqlFormateadoEscapado() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
                 true, List.of(), "CONSULTA", null, null, null, "SelectStmt", "SELECT '<b>negrita</b>'\nFROM t",
                 List.of(), "fp", List.of("t"), List.of(), "DQL", false, "DQL: ..."));
         mvc.perform(post("/analisis").with(csrf())
@@ -221,21 +221,21 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 2: con la casilla «Formatear SQL» desmarcada se pide sin formato y se indica en el panel.
     void sinFormatear() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", null, true, false)).thenReturn(new AnalisisConsulta(true,
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", null, true, false, true)).thenReturn(new AnalisisConsulta(true,
                 List.of(), "CONSULTA", null, null, null, "SelectStmt", null, List.of(), "fp", List.of(), List.of(),
                 "DQL", false, "DQL: ..."));
         // Una casilla desmarcada no se envía: solo su marca oculta «_formatear».
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("_formatear", "on"))
            .andExpect(content().string(containsString("-- No se ha pedido formatear el SQL")));
-        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, true, false);
+        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, true, false, true);
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 2: los avisos que no impiden el análisis (por ejemplo, que no se haya podido formatear) se muestran.
     void avisosDeLaApi() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
                 true, List.of(), "CONSULTA", null, null, null, "SelectStmt", null,
                 List.of("No se ha podido formatear el SQL (ValueError): se muestra tal cual"), "fp", List.of(), List.of(), "DQL", false,
                 "DQL: ..."));
@@ -253,7 +253,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 3: las malas prácticas se muestran con su gravedad, su posición y marca (si la tienen) y su recomendación.
     void malasPracticasSeMuestran() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(conHallazgos(
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(conHallazgos(
                 List.of(new Hallazgo("SIN_WHERE", "GRAVE", "UPDATE sin WHERE: modifica todas las filas de la tabla",
                                 "Si no es lo que quieres, añade un WHERE que limite las filas", null, null, null),
                         new Hallazgo("SELECT_ASTERISCO", "AVISO", "SELECT *: se leen todas las columnas",
@@ -274,7 +274,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 3: sin malas prácticas se dice explícitamente.
     void sinMalasPracticas() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(conHallazgos(List.of()));
         mvc.perform(post("/analisis").with(csrf()).param("sql", "select id from clientes").param("tipo", "CONSULTA"))
            .andExpect(content().string(containsString("No se han detectado malas prácticas estructurales.")));
@@ -284,26 +284,121 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 3: con la casilla «Análisis estático» desmarcada se pide sin él y se indica en el panel.
     void sinAnalisisEstatico() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", null, false, true)).thenReturn(conHallazgos(null));
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", null, false, true, true)).thenReturn(conHallazgos(null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("formatear", "true")
                 .param("_analisisEstatico", "on"))
            .andExpect(content().string(containsString("No se ha pedido el análisis estático.")));
-        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, false, true);
+        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, false, true, true);
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
-    // Parte 4: un SELECT con BBDD objetivo admite EXPLAIN; se dice en Resultado. Sin parámetros, el panel Explain
-    // Plan dice que su plan llegará con EXPLAIN ANALYZE (parte 6).
+    // Parte 4: un SELECT con BBDD objetivo admite EXPLAIN; se dice en Resultado. Sin parámetros: «tiene sus valores».
     void selectConBbddAdmiteExplain() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true)).thenReturn(recibido("CONSULTA", "mia"));
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true)).thenReturn(recibido("CONSULTA", "mia"));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString(">EXPLAIN</span>")))
            .andExpect(content().string(containsString("DQL: admite EXPLAIN; se analizará su plan de ejecución en «mia»")))
-           .andExpect(content().string(containsString("— (tiene sus valores)")))
-           .andExpect(content().string(containsString("su plan se obtendrá con EXPLAIN (ANALYZE, BUFFERS) (parte 6)")));
+           .andExpect(content().string(containsString("— (tiene sus valores)")));
+    }
+
+    // --- Parte 6: valores → EXPLAIN (ANALYZE, BUFFERS) ---
+
+    private static AnalisisConsulta sinParametros(PlanEjecucion plan) {
+        return new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "SelectStmt", null, List.of(),
+                "fp", List.of("a"), List.of(), "DQL", true, "DQL: admite EXPLAIN; ...", List.of(), plan);
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // La casilla «Permitir EXPLAIN ANALYZE» desmarcada llega a la API como analyze=false.
+    void laCasillaAnalyzeLlegaALaApi() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(sinParametros(null));
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA")
+                .param("bbddDestino", "mia").param("analisisEstatico", "true").param("formatear", "true")
+                .param("_permitirAnalyze", "on"));
+        verify(api).analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, false);
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Con ANALYZE: los tiempos, las filas reales × bucles, los bloques y la marca si la estimación se equivoca ×10.
+    void conAnalyzeSeMuestranLosDatosReales() throws Exception {
+        var plan = new PlanEjecucion("ANALYZE", List.of(), 180.0, List.of(
+                new NodoPlan(0, "Hash Join", null, null, 5, 180, 50, 12, List.of(), 3.25, 1200.0, 1L, 40L, 2L, 24.0),
+                new NodoPlan(1, "Seq Scan", "a", null, 0, 150, 10000, 8, List.of(), 1.5, 10000.0, 1L, 38L, 2L, 1.0),
+                new NodoPlan(1, "Index Scan", "b", "b_pkey", 0.2, 8, 1, 4, List.of(), 0.0, 0.0, 0L, 0L, 0L, null)),
+                null, null, null, null, null, true, 0.125, 3.5);
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(sinParametros(plan));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString("EXPLAIN (ANALYZE, BUFFERS)")))
+           .andExpect(content().string(containsString("Ejecutada en solo lectura y deshecha (ROLLBACK): no se ha modificado nada.")))
+           .andExpect(content().string(containsString("Planificación: 0,125 ms · Ejecución: 3,500 ms")))
+           .andExpect(content().string(containsString("<th>Filas reales × bucles</th>")))
+           .andExpect(content().string(containsString("1.200 × 1")))
+           .andExpect(content().string(containsString(">×24</span>")))
+           .andExpect(content().string(containsString("38 / 2")))
+           .andExpect(content().string(containsString("No se ha llegado a ejecutar")))
+           .andExpect(content().string(containsString("las estadísticas pueden estar desactualizadas")));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Un DML se ejecuta (no en solo lectura) y se deshace.
+    void dmlConAnalyzeSeDeshace() throws Exception {
+        var plan = new PlanEjecucion("ANALYZE", List.of(), 8.0, List.of(
+                new NodoPlan(0, "ModifyTable", "a", null, 0, 8, 0, 0, List.of("Operation: Delete"), 0.5, 0.0, 1L, 3L, 0L, 1.0)),
+                null, null, null, null, null, false, 0.1, 0.6);
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(sinParametros(plan));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "delete from a where id = 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString("Ejecutada y deshecha (ROLLBACK): ningún cambio se ha guardado.")))
+           .andExpect(content().string(not(containsString("las estadísticas pueden estar desactualizadas"))));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Sin ejecutar (casilla desmarcada, nextval()...): EXPLAIN con su motivo y sin las columnas reales.
+    void sinAnalyzePlanEstimadoConSuMotivo() throws Exception {
+        String motivo = "No se ejecuta: usa nextval() (las secuencias no vuelven atrás), y ROLLBACK no lo deshace. "
+                + "Plan estimado, la consulta no se ha ejecutado.";
+        var plan = new PlanEjecucion("EXPLAIN", List.of(), 0.01, List.of(
+                new NodoPlan(0, "Result", null, null, 0, 0.01, 1, 8, List.of())),
+                null, null, null, null, motivo, null, null, null);
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(sinParametros(plan));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "select nextval('s')").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString(">EXPLAIN</span>")))
+           .andExpect(content().string(containsString(motivo)))
+           .andExpect(content().string(containsString("Coste total estimado: 0,01")))
+           .andExpect(content().string(not(containsString("Filas reales"))))
+           .andExpect(content().string(not(containsString("Planificación:"))));
+    }
+
+    @Test
+    // La respuesta JSON de la API de la parte 6 se lee en los records.
+    void elPlanRealSeLeeDelJsonDeLaApi() throws Exception {
+        var p = json.readValue("""
+                {"modo": "ANALYZE", "motivo": null, "solo_lectura": true, "tiempo_planificacion": 0.1,
+                 "tiempo_ejecucion": 2.5, "parametros": [], "coste": 8.3, "error": null, "linea": null,
+                 "columna": null, "marca": null, "nodos": [{"nivel": 0, "tipo": "Seq Scan", "relacion": "a",
+                 "indice": null, "coste_inicio": 0, "coste_total": 8.3, "filas": 10, "ancho": 4, "detalles": [],
+                 "tiempo": 0.02, "filas_reales": 100, "bucles": 1, "bloques_memoria": 5, "bloques_disco": 1,
+                 "desviacion": 10.0}]}
+                """, PlanEjecucion.class);
+        org.junit.jupiter.api.Assertions.assertTrue(p.analyze() && p.soloLectura());
+        org.junit.jupiter.api.Assertions.assertEquals(2.5, p.tiempoEjecucion());
+        var n = p.nodos().get(0);
+        org.junit.jupiter.api.Assertions.assertEquals(100.0, n.filasReales());
+        org.junit.jupiter.api.Assertions.assertEquals(5L, n.bloquesMemoria());
+        org.junit.jupiter.api.Assertions.assertTrue(n.desviado());
     }
 
     // --- Parte 5: parámetros → EXPLAIN (GENERIC_PLAN) ---
@@ -324,7 +419,7 @@ class AnalisisTests {
                 new NodoPlan(1, "Seq Scan", "pedidos p", null, 0, 20, 100, 20, List.of("Filter: (total > $1)")),
                 new NodoPlan(2, "Index Scan", "clientes c", "clientes_pkey", 0.15, 1.2, 1, 20,
                         List.of("Index Cond: (id = $2)"))), null, null, null, null);
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString(">$1, $2</dd>")))
@@ -346,7 +441,7 @@ class AnalisisTests {
         var plan = new PlanEjecucion("GENERIC_PLAN", List.of(1), null, List.of(),
                 "PostgreSQL no ha podido planificar la consulta: relation \"no_existe\" does not exist", 2, 6,
                 "from no_existe\n     ^");
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select *\nfrom no_existe\nwhere id = $1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString("relation &quot;no_existe&quot; does not exist")))
@@ -383,7 +478,7 @@ class AnalisisTests {
     void ddlSoloAnalisisEstatico() throws Exception {
         String motivo = "DDL: las sentencias de definición (CREATE, ALTER, DROP...) no tienen plan de ejecución:"
                 + " solo análisis estático";
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean())).thenReturn(
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(
                 new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "IndexStmt", null, List.of(),
                         "fp", List.of("clientes"), List.of(), "DDL", false, motivo));
         mvc.perform(post("/analisis").with(csrf())
