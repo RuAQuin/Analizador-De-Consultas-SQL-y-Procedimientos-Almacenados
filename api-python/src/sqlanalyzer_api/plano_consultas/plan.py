@@ -75,6 +75,11 @@ _COLUMNAS_SECUENCIA = """
       AND (a.attidentity <> '' OR pg_get_expr(d.adbin, d.adrelid) LIKE '%%nextval(%%')
     ORDER BY a.attnum"""
 
+# Funciones de esos nombres que son de PostgreSQL (esquema pg_catalog) y no del usuario.
+_FUNCIONES_SISTEMA = """
+    SELECT DISTINCT proname FROM pg_proc
+    WHERE proname = ANY(%s) AND pronamespace = 'pg_catalog'::regnamespace"""
+
 
 @dataclass(frozen=True)
 class NodoPlan:
@@ -134,6 +139,8 @@ class Plan:
     motivo: str | None = None
     # Parte 6, solo con ANALYZE: si la ejecución se ha hecho en solo lectura (DQL sin escrituras).
     solo_lectura: bool | None = None
+    # Funciones de los Function Scan que son de PostgreSQL: no se les puede proponer ALTER FUNCTION (parte 7.1).
+    funciones_sistema: list[str] = field(default_factory=list)
 
     @property
     def coste(self) -> float | None:
@@ -223,6 +230,35 @@ def _version_mayor(version: str | None) -> int:
         return 0
 
 
+def _miles(x: float) -> str:
+    """12345 → «12.345»."""
+    return f"{round(x):,}".replace(",", ".")
+
+
+def _detalles_disco(plan: dict[str, Any]) -> list[str]:
+    """Método de ordenación (en memoria o en disco) y bloques de ficheros temporales del nodo. Los temporales son
+    aparte de los bloques de tablas: se usan cuando una ordenación o un hash no caben en work_mem."""
+    detalles = []
+    if plan.get("Sort Method"):
+        donde = "disco" if plan.get("Sort Space Type") == "Disk" else "memoria"
+        detalles.append(f"Sort Method: {plan['Sort Method']}, {_miles(plan.get('Sort Space Used') or 0)} kB en {donde}")
+
+    def propios(clave: str) -> int:
+        # PostgreSQL suma a cada nodo los bloques de sus hijos: se restan para dejar solo los suyos.
+        return max((plan.get(clave) or 0) - sum(h.get(clave) or 0 for h in plan.get("Plans", [])), 0)
+
+    leidos, escritos = propios("Temp Read Blocks"), propios("Temp Written Blocks")
+    if leidos or escritos:
+        detalles.append(f"Bloques temporales (disco): {_miles(leidos)} leídos / {_miles(escritos)} escritos")
+    return detalles
+
+
+def _funciones(plan: dict[str, Any]) -> set[str]:
+    """Nombres de las funciones de los Function Scan del plan."""
+    nombres = {plan["Function Name"]} if plan.get("Function Name") else set()
+    return nombres.union(*(_funciones(h) for h in plan.get("Plans", [])))
+
+
 def _nodos(plan: dict[str, Any], nivel: int = 0) -> list[NodoPlan]:
     """Aplana el árbol del plan JSON en una lista (cada nodo seguido de sus hijos)."""
     relacion = plan.get("Relation Name")
@@ -237,6 +273,7 @@ def _nodos(plan: dict[str, Any], nivel: int = 0) -> list[NodoPlan]:
         if valor:
             # Si el valor es una lista (ej: Sort Key), la une con comas.
             detalles.append(f"{clave}: {', '.join(valor) if isinstance(valor, list) else valor}")
+    detalles += _detalles_disco(plan)
     # Creación del NodoPlan. Los datos reales solo están con ANALYZE (y los bloques, con BUFFERS).
     nodo = NodoPlan(nivel=nivel, tipo=plan["Node Type"], relacion=relacion, indice=plan.get("Index Name"),
                     coste_inicio=plan["Startup Cost"], coste_total=plan["Total Cost"], filas=plan["Plan Rows"],
@@ -277,6 +314,10 @@ def _explain(prefijo: str, plan: Plan, sql: str, bbdd: str, conexion: Conexion, 
                         break
                 # Sin parámetros en execute: psycopg no interpreta «%» y envía «$1» tal cual a PostgreSQL.
                 resultado = c.execute(prefijo + consulta).fetchone()[0]
+                # ¿Alguna función del plan es de PostgreSQL? (el plan no dice su esquema)
+                funciones = sorted(_funciones(resultado[0]["Plan"]))
+                sistema = ([f[0] for f in c.execute(_FUNCIONES_SISTEMA, (funciones,)).fetchall()]
+                           if funciones else [])
             finally:
                 # Al salir, ROLLBACK: nunca se modifica la BBDD objetivo (también lo que haya hecho ANALYZE).
                 c.rollback()
@@ -306,7 +347,7 @@ def _explain(prefijo: str, plan: Plan, sql: str, bbdd: str, conexion: Conexion, 
         # Error en la ejecución o planificación.
         return _con(plan, error=mensaje, posicion=posicion if posicion is not None and 0 <= posicion < len(sql) else None)
     # Si todo va bien, se devuelve el plan con los nodos aplanados.
-    return _con(plan, nodos=_nodos(resultado[0]["Plan"]), json=resultado)
+    return _con(plan, nodos=_nodos(resultado[0]["Plan"]), json=resultado, funciones_sistema=sistema)
 
 
 def _con(plan: Plan, **cambios) -> Plan:

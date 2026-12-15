@@ -7,7 +7,7 @@ que la parte 5 (tabla «a» con 10.000 filas e índice) y comprueban que, tras c
 import pytest
 
 from sqlanalyzer_api.plano_consultas import parsear
-from sqlanalyzer_api.plano_consultas.plan import NodoPlan, _Efectos
+from sqlanalyzer_api.plano_consultas.plan import NodoPlan, _Efectos, _nodos
 from test_analisis_plan import SIN_SERVIDOR, _sql, analizar, con_bbdd, postgres  # noqa: F401 (fixture)
 
 
@@ -174,3 +174,19 @@ def test_tiempo_maximo(con_bbdd, monkeypatch):
     con, nombre = con_bbdd
     r = analizar({"sql": "select pg_sleep(2)", "bbdd": nombre}, con)
     assert r["plan"]["error"] == "La ejecución ha tardado más de 200ms: se ha cancelado y deshecho"
+
+
+def test_ordenacion_en_disco_en_los_detalles():
+    # Los bloques temporales de un nodo incluyen los de sus hijos: en cada uno solo se muestran los suyos.
+    base = {"Startup Cost": 0, "Total Cost": 1, "Plan Rows": 1, "Plan Width": 4}
+    sort = {**base, "Node Type": "Sort", "Sort Method": "external merge", "Sort Space Used": 2832,
+            "Sort Space Type": "Disk", "Temp Read Blocks": 354, "Temp Written Blocks": 1355,
+            "Plans": [{**base, "Node Type": "Seq Scan", "Temp Read Blocks": 0, "Temp Written Blocks": 0}]}
+    raiz, orden, lectura = _nodos({**base, "Node Type": "Unique", "Temp Read Blocks": 354,
+                                   "Temp Written Blocks": 1355, "Plans": [sort]})
+    assert orden.detalles == ["Sort Method: external merge, 2.832 kB en disco",
+                              "Bloques temporales (disco): 354 leídos / 1.355 escritos"]
+    assert raiz.detalles == [] and lectura.detalles == []
+    [memoria] = _nodos({**base, "Node Type": "Sort", "Sort Method": "quicksort", "Sort Space Used": 25,
+                        "Sort Space Type": "Memory"})
+    assert memoria.detalles == ["Sort Method: quicksort, 25 kB en memoria"]

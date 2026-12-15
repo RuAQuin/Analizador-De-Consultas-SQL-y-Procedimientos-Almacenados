@@ -39,8 +39,10 @@ public record AnalisisConsulta(boolean valido,
                                String motivo,
                                // Parte 5. Parámetros de la consulta ($1, $2...).
                                List<Integer> parametros,
-                               // Plan de ejecución; null si no se ha hecho EXPLAIN (o no tiene parámetros: parte 6).
-                               PlanEjecucion plan) implements Serializable {
+                               // Plan de ejecución (partes 5 y 6); null si no se ha hecho EXPLAIN.
+                               PlanEjecucion plan,
+                               // Parte 7.1. Recomendaciones del motor de reglas, de más grave a menos.
+                               List<Recomendacion> recomendaciones) implements Serializable {
 
     /** Sin la parte 5 (sin parámetros ni plan): la respuesta de las partes 1 a 4. */
     public AnalisisConsulta(boolean valido, List<ErrorDdl> errores, String tipo, String bbdd, String version,
@@ -49,6 +51,33 @@ public record AnalisisConsulta(boolean valido,
                             String motivo) {
         this(valido, errores, tipo, bbdd, version, marca, sentencia, formateado, avisos, fingerprint, tablas, hallazgos,
                 categoria, explain, motivo, List.of(), null);
+    }
+
+    /** Sin la parte 7.1 (sin recomendaciones): la respuesta de las partes 1 a 6. */
+    public AnalisisConsulta(boolean valido, List<ErrorDdl> errores, String tipo, String bbdd, String version,
+                            String marca, String sentencia, String formateado, List<String> avisos, String fingerprint,
+                            List<String> tablas, List<Hallazgo> hallazgos, String categoria, boolean explain,
+                            String motivo, List<Integer> parametros, PlanEjecucion plan) {
+        this(valido, errores, tipo, bbdd, version, marca, sentencia, formateado, avisos, fingerprint, tablas, hallazgos,
+                categoria, explain, motivo, parametros, plan, List.of());
+    }
+
+    /** Parte 7.1: nodos del plan que tienen alguna recomendación (para marcarlos en la tabla del plan). */
+    public java.util.Set<Integer> nodosConRecomendacion() {
+        return recomendaciones == null ? java.util.Set.of() : recomendaciones.stream()
+                .map(Recomendacion::nodo).filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    /** Parte 7.1: nombre del nodo n del plan («Seq Scan en pedidos p»), o null si no lo hay. */
+    public String nombreNodo(Integer n) {
+        // Si no hay plan o n es inválido, no hay nombre.
+        if (n == null || plan == null || plan.nodos() == null || n < 0 || n >= plan.nodos().size()) {
+            return null;
+        }
+        // Nodo del plan que se refiere la recomendación.
+        NodoPlan nodo = plan.nodos().get(n);
+        return nodo.tipo() + (nodo.relacion() != null ? " en " + nodo.relacion() : "");
     }
 
     /** Parámetros como «$1, $2»; vacío si no tiene. */

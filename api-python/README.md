@@ -59,7 +59,7 @@ uvicorn sqlanalyzer_api.app:app --reload
 | GET | `/bbdd/dumps/{fichero}` | Paso 8.1: descarga un dump |
 | POST | `/bbdd/servidor/probar` | Paso 9: prueba la conexión con el PostgreSQL de otro equipo de la red |
 | POST | `/bbdd/restaurar` | Paso 9: restaura el respaldo del paso 8 en el PostgreSQL de otro equipo |
-| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 6: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros y EXPLAIN ANALYZE con valores) |
+| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 7.1: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros, EXPLAIN ANALYZE con valores y motor de reglas) |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -400,7 +400,10 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 | 4. ¿DQL o DML? → admite explain | Hecho |
 | 5. Parámetros (`ParamRef`) → `EXPLAIN (GENERIC_PLAN)` | Hecho |
 | 6. Valores (`A_Const`) → `EXPLAIN (ANALYZE, BUFFERS)` | Hecho |
-| 7. Motor de reglas y recomendaciones | Pendiente |
+| 7.1 Motor de reglas y recomendaciones | Hecho |
+| 7.2 Ollama en el proyecto | Pendiente |
+| 7.3 Ollama redacta (legibilidad, planes, recomendaciones, opinión estática) | Pendiente |
+| 7.4 Ollama reescribe SQL (verificando el resultado) | Pendiente |
 
 `POST /analisis` recibe `{"sql": "...", "tipo": "CONSULTA" | "PROCEDIMIENTO", "bbdd": "tienda" | null,
 "estatico": true, "formatear": true, "analyze": true}` y responde 200 (422 si el SQL está vacío, pasa de 50 000 caracteres o el
@@ -519,8 +522,48 @@ además en `READ ONLY`: si una función intenta escribir, PostgreSQL da error y 
 `plan.tiempo_planificacion` y `plan.tiempo_ejecucion` (ms), y en cada nodo `tiempo` (ms por bucle),
 `filas_reales` (por bucle), `bucles` (0: no se ha llegado a ejecutar), `bloques_memoria` y `bloques_disco`
 (bloques de 8 kB leídos de la caché de PostgreSQL o del disco) y `desviacion`: cuántas veces se equivoca la
-estimación de filas (la WebApp lo marca desde ×10). Las filas que devuelve la consulta no se leen: EXPLAIN ANALYZE
+estimación de filas (la WebApp lo marca desde ×10). Esos bloques son de las tablas: si una ordenación o un hash no caben
+en `work_mem`, los ficheros temporales salen en `detalles` («Sort Method», «Bloques temporales»). Las filas que devuelve la consulta no se leen: EXPLAIN ANALYZE
 las descarta.
+
+**Parte 7.1, motor de reglas** (`plano_consultas/reglas.py`). Aplica las patologías del esquema funcional al plan
+JSON (partes 5 y 6) y las cruza con los hallazgos estáticos (parte 3): pglast sospecha y EXPLAIN confirma. No se
+conecta a la BBDD ni cambia nada; el SQL propuesto solo se muestra. Responde en `recomendaciones`, de más grave a
+menos (y por nodo del plan):
+
+```json
+{"codigo": "INDICE_EXPRESION", "gravedad": "AVISO", "origen": "pglast + EXPLAIN", "confirmada": true, "nodo": 0,
+ "relacionados": ["FUNCION_EN_COLUMNA"],
+ "mensaje": "lower(estado) en el filtro impide usar un índice sobre estado: se recorre la tabla entera",
+ "evidencia": "Seq Scan en pedidos: lee 100.000 filas y se queda con 0 (100% descartadas por el filtro ...)",
+ "recomendacion": "Crea el índice sobre la expresión lower(estado)...", "sql": "CREATE INDEX ON pedidos (lower(estado));"}
+```
+
+`nodo` es la posición del nodo en `plan.nodos`; `confirmada` es `true` con datos reales (ANALYZE) y `false` con
+estimaciones (GENERIC_PLAN o EXPLAIN); `relacionados`, los hallazgos estáticos que confirma (si se ha pedido el
+análisis estático). Las cantidades del plan son por bucle: se multiplican por `Actual Loops` (también en paralelo).
+
+| Código | Patología (esquema) | Cuándo | SQL propuesto |
+|--------|---------------------|--------|---------------|
+| `PARAMETROS_SIN_VALORES` | Consulta parametrizada | Tiene `$n` (DQL o DML) | — |
+| `SEQ_SCAN_SIN_INDICE` | Seq Scan en tabla grande con Rows Removed by Filter elevado | Lee ≥ 10 000 filas y descarta ≥ 90 % (GRAVE desde 1 000 000) | `CREATE INDEX` sobre las columnas del filtro |
+| `INDICE_EXPRESION` | Problemas con UPPER/LOWER | Ese Seq Scan filtra con `lower()`/`upper()` de una columna | `CREATE INDEX ON t (lower(col))` |
+| `FECHA_SIN_RANGO` | Problemas con los TIMESTAMP | Ese Seq Scan filtra con una función de fechas o `col::date` | Rango + `CREATE INDEX` sobre la columna |
+| `LIKE_SIN_TRIGRAMAS` | (extra) LIKE con comodín inicial | Ese Seq Scan filtra con `LIKE '%...'` | `pg_trgm` + índice GIN |
+| `ESTIMACION_FILAS` | Rows estimados muy distintos del real | Desviación ≥ ×10 con ≥ 100 filas, solo en el nodo origen del error (no bajo un LIMIT) | `ANALYZE`; `CREATE STATISTICS` si hay varias columnas o una expresión |
+| `INDICE_COMPUESTO` | Index Scan con filtro que descarta mucho | Descarta ≥ 90 % y ≥ 1 000 filas | Índice con las columnas del índice y del filtro, primero las de igualdad |
+| `HEAP_FETCHES` | Index Only Scan con Heap Fetches altos | ≥ 100 y ≥ 10 % de las filas | `VACUUM (ANALYZE)` |
+| `BITMAP_LOSSY` | Bitmap Heap Scan con bloques lossy | Lossy Heap Blocks > 0 | `SET work_mem` |
+| `BITMAP_AND` | BitmapAnd | Nodo BitmapAnd sobre dos índices | Índice compuesto |
+| `BUCLES_ALTOS` / `BUCLES_SEQ_SCAN` | Nodo interior con loops muy altos | Interior de un Nested Loop con ≥ 1 000 bucles: Seq Scan (GRAVE) o con el externo mal estimado | `ANALYZE` / índice sobre la columna del JOIN |
+| `FUNCION_FILAS` | Function Scan con rows = 1000 | Estimación ×10 distinta de lo devuelto, o 1 000 sin ANALYZE | `ALTER FUNCTION f ROWS n` (ninguno si la función es de PostgreSQL) |
+| `CTE_FILTRA` | CTE Scan que filtra casi todo | Descarta ≥ 90 % y ≥ 1 000 filas | — (`NOT MATERIALIZED`) |
+| `JOIN_FILTRO` | (extra) condición del JOIN fila a fila | Rows Removed by Join Filter ≥ 10 000 y ≥ 90 % | — (reescribir como igualdad) |
+| `ORDENACION_EN_DISCO` / `HASH_EN_DISCO` | (extra) work_mem insuficiente | Sort en disco / Hash con más de un lote | `SET work_mem` (el doble de lo usado) |
+
+Sin datos reales (GENERIC_PLAN o EXPLAIN) no se sabe cuántas filas descarta un filtro: el Seq Scan solo se
+recomienda (como INFO) si pglast ya sospechaba de ese filtro. Las reglas «no parsea» y «es DDL» del esquema ya las
+resuelven las partes 2 y 4. Los umbrales son constantes con nombre al principio de `reglas.py`.
 
 **Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
 no se conecta al servidor. Con `bbdd`, la API comprueba que:

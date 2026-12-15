@@ -148,12 +148,15 @@
                             <table class="table plan">
                                 <thead><tr>
                                     <th>Nodo</th><th>Coste (inicio … total)</th><th>Filas est.</th><th>Ancho</th>
-                                    <th:block th:if="${p.analyze()}"><th>Filas reales × bucles</th><th>Tiempo real (ms)</th><th>Bloques (memoria / disco)</th></th:block>
+                                    <th:block th:if="${p.analyze()}"><th>Filas reales × bucles</th><th>Tiempo real (ms)</th><th>Bloques de tablas (caché / disco)</th></th:block>
                                 </tr></thead>
                                 <tbody>
-                                    <tr th:each="n : ${p.nodos}">
+                                    <tr th:each="n, i : ${p.nodos}">
                                         <td th:class="${n.claseNivel()}">
                                             <strong th:text="${n.tipo}">Index Scan</strong>
+                                            <!-- Parte 7.1: este nodo tiene una recomendación (panel Recomendaciones). -->
+                                            <span class="etiqueta etiqueta-aviso" th:if="${#sets.contains(resultado.nodosConRecomendacion(), i.index)}"
+                                                  title="Ver el panel Recomendaciones">Recomendación</span>
                                             <span class="code" th:if="${n.indice != null}" th:text="|usando ${n.indice}|">usando a_pkey</span>
                                             <span class="code" th:if="${n.relacion != null}" th:text="|en ${n.relacion}|">en a</span>
                                             <small class="muted plan-detalle" th:each="d : ${n.detalles}" th:text="${d}">Index Cond: (id = $1)</small>
@@ -194,7 +197,31 @@
             </article>
             <article class="panel">
                 <h2 class="panel-title">Recomendaciones</h2>
-                <div class="empty">Sin resultados todavía.</div>
+                <!-- Parte 7.1: motor de reglas. Cada recomendación con su gravedad, de dónde sale, la evidencia del
+                     plan y el SQL propuesto, que solo se muestra: el usuario decide. -->
+                <div th:if="${resultado != null and resultado.recomendaciones != null and !#lists.isEmpty(resultado.recomendaciones)}">
+                    <div class="hallazgo" th:each="r : ${resultado.recomendaciones}">
+                        <p class="hallazgo-titulo">
+                            <span class="etiqueta" th:classappend="|etiqueta-${#strings.toLowerCase(r.gravedad)}|"
+                                  th:text="${r.etiquetaGravedad()}">Aviso</span>
+                            <span th:text="${r.mensaje}">Seq Scan en una tabla grande que descarta casi todas las filas</span>
+                        </p>
+                        <p class="muted" th:text="${r.fuente()}">EXPLAIN · con datos reales (EXPLAIN ANALYZE)</p>
+                        <p class="muted" th:if="${resultado.nombreNodo(r.nodo) != null}"
+                           th:text="|Nodo del plan: ${resultado.nombreNodo(r.nodo)}|">Nodo del plan: Seq Scan en pedidos</p>
+                        <p class="muted" th:if="${r.evidencia != null}" th:text="|Evidencia: ${r.evidencia}|">Evidencia: lee 100.000 filas y se queda con 1</p>
+                        <p class="muted" th:if="${r.relacionados != null and !#lists.isEmpty(r.relacionados)}"
+                           th:text="|Confirma el hallazgo estático ${#strings.listJoin(r.relacionados, ', ')}|">Confirma el hallazgo estático FUNCION_EN_COLUMNA</p>
+                        <p class="muted" th:text="|→ ${r.recomendacion}|">→ Crea un índice sobre las columnas del filtro</p>
+                        <pre class="code-block" th:if="${r.sql != null}" th:text="${r.sql}">CREATE INDEX ON pedidos (estado);</pre>
+                    </div>
+                    <p class="muted">El SQL propuesto no se ejecuta: revísalo y decide si aplicarlo.</p>
+                </div>
+                <div class="empty" th:if="${resultado != null and resultado.valido and resultado.plan != null and resultado.plan.error == null and #lists.isEmpty(resultado.recomendaciones)}">
+                    El plan no muestra ninguna de las patologías del motor de reglas.</div>
+                <div class="empty" th:if="${resultado != null and resultado.valido and (resultado.plan == null or resultado.plan.error != null) and #lists.isEmpty(resultado.recomendaciones)}">
+                    Sin plan de ejecución no hay recomendaciones del motor de reglas: revisa las malas prácticas detectadas.</div>
+                <div class="empty" th:if="${resultado == null or !resultado.valido}">Sin resultados todavía.</div>
             </article>
         </section>
     </main>

@@ -19,7 +19,7 @@ from .plano_datos import (FICHERO_DUMP, Conexion, analizar_bbdd, analizar_depend
                           listar_registro, ordenar_arboles, parsear_ddl, probar_servidor, progreso_insercion,
                           restaurar_bbdd)
 from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar, marca_error, parametros,
-                              parsear, plan_generico, plan_real, revisar_destino)
+                              parsear, plan_generico, plan_real, recomendar, revisar_destino)
 from .plano_datos.ddl import linea_columna
 
 app = FastAPI(title="SQL Analyzer API", version="0.1.0")
@@ -546,6 +546,27 @@ class PlanDto(BaseModel):
     marca: str | None = None
 
 
+# Parte 7.1. Recomendación del motor de reglas, con la evidencia que la justifica.
+class RecomendacionDto(BaseModel):
+    codigo: str
+    # GRAVE, AVISO o INFO.
+    gravedad: str
+    mensaje: str
+    recomendacion: str
+    # Datos del plan que lo prueban.
+    evidencia: str | None = None
+    # SQL propuesto (CREATE INDEX, ANALYZE...): solo se muestra, nunca se ejecuta.
+    sql: str | None = None
+    # pglast, EXPLAIN o pglast + EXPLAIN.
+    origen: str
+    # True: con datos reales (EXPLAIN ANALYZE); False: con estimaciones.
+    confirmada: bool
+    # Nodo del plan (posición en plan.nodos) al que se refiere, si es de un nodo.
+    nodo: int | None = None
+    # Códigos de los hallazgos estáticos (parte 3) que confirma.
+    relacionados: list[str] = []
+
+
 # Resultado del análisis.
 class RespuestaConsulta(BaseModel):
     valido: bool
@@ -578,6 +599,8 @@ class RespuestaConsulta(BaseModel):
     parametros: list[int] = []
     # Plan de ejecución. None si no se ha hecho EXPLAIN (o la consulta no tiene parámetros: parte 6).
     plan: PlanDto | None = None
+    # Parte 7.1. Recomendaciones del motor de reglas, de más grave a menos.
+    recomendaciones: list[RecomendacionDto] = []
 
 
 @app.post("/analisis", response_model=RespuestaConsulta)
@@ -589,7 +612,8 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     EXPLAIN (GENERIC_PLAN) en la BBDD objetivo, sin ejecutarla. Parte 6: sin parámetros, EXPLAIN (ANALYZE, BUFFERS),
     que la ejecuta y siempre la deshace (o solo EXPLAIN si no se permite o tiene efectos que no se deshacen).
 
-    La parte 7 (recomendaciones) completará la respuesta."""
+    Parte 7.1: el motor de reglas cruza los hallazgos estáticos con el plan y devuelve las recomendaciones (sin
+    conectarse a la BBDD ni cambiar nada: el usuario decide)."""
     # Parseo de la petición
     parseo = parsear(peticion.sql, peticion.formatear)
     if not parseo.valido:
@@ -609,21 +633,26 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     avisos = parseo.avisos + ([aviso] if aviso else [])
     # Parte 5. ¿Tiene parámetros ($1...)? Si se hace EXPLAIN, plan genérico sin ejecutar la consulta.
     numeros = parametros(parseo.sentencia.stmt)
-    plan = None
+    obtenido = None
     if clasificacion.explain and numeros:
-        plan = _plan(peticion.sql, plan_generico(peticion.sql, numeros, destino.bbdd, destino.version, con))
+        obtenido = plan_generico(peticion.sql, numeros, destino.bbdd, destino.version, con)
     # Parte 6. Sin parámetros, tiene sus valores: EXPLAIN (ANALYZE, BUFFERS), que la ejecuta y la deshace (o solo
     # EXPLAIN si el usuario no lo permite o tiene efectos que el ROLLBACK no deshace).
     elif clasificacion.explain:
-        plan = _plan(peticion.sql, plan_real(peticion.sql, parseo.sentencia.stmt, clasificacion.categoria,
-                                             peticion.analyze, destino.bbdd, con))
+        obtenido = plan_real(peticion.sql, parseo.sentencia.stmt, clasificacion.categoria, peticion.analyze,
+                             destino.bbdd, con)
+    plan = _plan(peticion.sql, obtenido) if obtenido else None
+    # Parte 7.1. Motor de reglas: plan + parámetros + hallazgos estáticos (si se ha pedido el análisis estático).
+    recomendaciones = [RecomendacionDto(**vars(r)) for r in recomendar(
+        obtenido, numeros, clasificacion.categoria, estatico.hallazgos if peticion.estatico else None)] \
+        if destino.valido else []
     # Resultado del análisis.
     return RespuestaConsulta(valido=destino.valido, errores=_errores(destino.errores), tipo=peticion.tipo,
                              bbdd=destino.bbdd, version=destino.version, sentencia=parseo.tipo,
                              formateado=parseo.formateado, avisos=avisos, fingerprint=estatico.fingerprint,
                              tablas=estatico.tablas, hallazgos=hallazgos, categoria=clasificacion.categoria,
                              explain=clasificacion.explain, motivo=clasificacion.motivo, parametros=numeros,
-                             plan=plan)
+                             plan=plan, recomendaciones=recomendaciones)
 
 
 def _plan(sql: str, p) -> PlanDto:

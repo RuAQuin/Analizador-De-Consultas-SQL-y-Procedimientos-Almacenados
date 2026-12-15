@@ -8,6 +8,7 @@ import es.tfg.sqlanalyzer.api.ErrorDdl;
 import es.tfg.sqlanalyzer.api.Hallazgo;
 import es.tfg.sqlanalyzer.api.NodoPlan;
 import es.tfg.sqlanalyzer.api.PlanEjecucion;
+import es.tfg.sqlanalyzer.api.Recomendacion;
 import es.tfg.sqlanalyzer.model.BbddPropietario;
 import es.tfg.sqlanalyzer.repository.BbddPropietarioRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -486,5 +487,84 @@ class AnalisisTests {
            .andExpect(content().string(containsString(">Solo análisis estático</span>")))
            .andExpect(content().string(containsString(motivo)))
            .andExpect(content().string(not(containsString("Admite EXPLAIN"))));
+    }
+
+    // --- Parte 7.1: motor de reglas y recomendaciones ---
+
+    private static AnalisisConsulta conRecomendaciones(PlanEjecucion plan, List<Recomendacion> recomendaciones) {
+        return new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "SelectStmt", null, List.of(),
+                "fp", List.of("pedidos"), List.of(), "DQL", true, "DQL: admite EXPLAIN; ...", List.of(), plan,
+                recomendaciones);
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Cada recomendación con su gravedad, su origen, el nodo del plan, la evidencia, el hallazgo que confirma y el
+    // SQL propuesto; y el nodo marcado en la tabla del plan.
+    void seMuestranLasRecomendaciones() throws Exception {
+        var plan = new PlanEjecucion("ANALYZE", List.of(), 2268.0, List.of(
+                new NodoPlan(0, "Seq Scan", "pedidos", null, 0, 2268, 500, 26,
+                        List.of("Filter: (lower((estado)::text) = 'pendiente'::text)"),
+                        120.0, 100000.0, 1L, 768L, 0L, 200.0)),
+                null, null, null, null, null, true, 0.5, 130.0);
+        var recomendaciones = List.of(
+                new Recomendacion("INDICE_EXPRESION", "GRAVE", "lower(estado) en el filtro impide usar un índice",
+                        "Crea el índice sobre la expresión lower(estado)",
+                        "Seq Scan en pedidos: lee 100.000 filas y se queda con 0", "CREATE INDEX ON pedidos (lower(estado));",
+                        "pglast + EXPLAIN", true, 0, List.of("FUNCION_EN_COLUMNA")),
+                new Recomendacion("PARAMETROS_SIN_VALORES", "INFO", "La consulta tiene parámetros sin valor ($1)",
+                        "Escribe la consulta con valores reales", null, null, "pglast", true, null, List.of()));
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(conRecomendaciones(plan, recomendaciones));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString(">Grave</span>")))
+           .andExpect(content().string(containsString("lower(estado) en el filtro impide usar un índice")))
+           .andExpect(content().string(containsString("pglast + EXPLAIN · con datos reales (EXPLAIN ANALYZE)")))
+           .andExpect(content().string(containsString("Nodo del plan: Seq Scan en pedidos")))
+           .andExpect(content().string(containsString("Evidencia: Seq Scan en pedidos: lee 100.000 filas y se queda con 0")))
+           .andExpect(content().string(containsString("Confirma el hallazgo estático FUNCION_EN_COLUMNA")))
+           .andExpect(content().string(containsString("→ Crea el índice sobre la expresión lower(estado)")))
+           .andExpect(content().string(containsString("CREATE INDEX ON pedidos (lower(estado));</pre>")))
+           .andExpect(content().string(containsString(">Info</span>")))
+           .andExpect(content().string(containsString("El SQL propuesto no se ejecuta")))
+           .andExpect(content().string(containsString("title=\"Ver el panel Recomendaciones\">Recomendación</span>")));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Con plan y sin patologías, el panel lo dice; sin plan, remite a las malas prácticas.
+    void sinRecomendaciones() throws Exception {
+        var plan = new PlanEjecucion("ANALYZE", List.of(), 8.3, List.of(
+                new NodoPlan(0, "Index Scan", "a", "a_pkey", 0.29, 8.3, 1, 9, List.of())),
+                null, null, null, null, null, true, 0.1, 0.05);
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(conRecomendaciones(plan, List.of()));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString("El plan no muestra ninguna de las patologías del motor de reglas.")))
+           .andExpect(content().string(not(containsString(">Recomendación</span>"))));
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(conRecomendaciones(null, List.of()));
+        mvc.perform(post("/analisis").with(csrf())
+                .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString("Sin plan de ejecución no hay recomendaciones del motor de reglas")));
+    }
+
+    @Test
+    // La respuesta JSON de la API de la parte 7.1 se lee en los records.
+    void lasRecomendacionesSeLeenDelJsonDeLaApi() throws Exception {
+        var r = json.readValue("""
+                {"valido": true, "errores": [], "tipo": "CONSULTA", "categoria": "DQL", "explain": true,
+                 "parametros": [], "plan": null, "recomendaciones": [{"codigo": "SEQ_SCAN_SIN_INDICE",
+                 "gravedad": "AVISO", "mensaje": "m", "recomendacion": "r", "evidencia": "e",
+                 "sql": "CREATE INDEX ON a (nombre);", "origen": "EXPLAIN", "confirmada": true, "nodo": 0,
+                 "relacionados": []}]}
+                """, AnalisisConsulta.class);
+        var rec = r.recomendaciones().get(0);
+        org.junit.jupiter.api.Assertions.assertEquals("CREATE INDEX ON a (nombre);", rec.sql());
+        org.junit.jupiter.api.Assertions.assertEquals(0, rec.nodo());
+        org.junit.jupiter.api.Assertions.assertTrue(rec.confirmada());
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(0), r.nodosConRecomendacion());
     }
 }
