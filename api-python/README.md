@@ -26,6 +26,7 @@ Con Docker (desde la raíz del proyecto):
 
 ```bash
 docker compose up -d --build --wait   # API en http://127.0.0.1:8000, PostgreSQL en 127.0.0.1:5433
+                                      # y Ollama en http://127.0.0.1:11434 (parte 7.2 del módulo 2)
 ```
 
 Los dos puertos se publican solo en `127.0.0.1`: se llega desde este equipo (la WebApp, pgAdmin, psql), pero no
@@ -60,6 +61,9 @@ uvicorn sqlanalyzer_api.app:app --reload
 | POST | `/bbdd/servidor/probar` | Paso 9: prueba la conexión con el PostgreSQL de otro equipo de la red |
 | POST | `/bbdd/restaurar` | Paso 9: restaura el respaldo del paso 8 en el PostgreSQL de otro equipo |
 | POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 7.1: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros, EXPLAIN ANALYZE con valores y motor de reglas) |
+| GET | `/ia/estado` | Parte 7.2: si Ollama está arrancado, si tiene el modelo y dónde está cargado (GPU o CPU) |
+| POST | `/ia/tareas` | Parte 7.2: encola una tarea de IA y devuelve su id al momento (no espera al modelo) |
+| GET | `/ia/tareas/{id}` | Parte 7.2: cómo va la tarea (pendiente, en curso, hecha o error) y su resultado |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -401,7 +405,7 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 | 5. Parámetros (`ParamRef`) → `EXPLAIN (GENERIC_PLAN)` | Hecho |
 | 6. Valores (`A_Const`) → `EXPLAIN (ANALYZE, BUFFERS)` | Hecho |
 | 7.1 Motor de reglas y recomendaciones | Hecho |
-| 7.2 Ollama en el proyecto | Pendiente |
+| 7.2 Ollama en el proyecto | Hecho |
 | 7.3 Ollama redacta (legibilidad, planes, recomendaciones, opinión estática) | Pendiente |
 | 7.4 Ollama reescribe SQL (verificando el resultado) | Pendiente |
 
@@ -565,6 +569,43 @@ Sin datos reales (GENERIC_PLAN o EXPLAIN) no se sabe cuántas filas descarta un 
 recomienda (como INFO) si pglast ya sospechaba de ese filtro. Las reglas «no parsea» y «es DDL» del esquema ya las
 resuelven las partes 2 y 4. Los umbrales son constantes con nombre al principio de `reglas.py`.
 
+**Parte 7.2, Ollama en el proyecto** (`ia/`). Ollama es el modelo de lenguaje local: no descubre nada, redacta los
+hechos que ya han obtenido pglast, EXPLAIN y el motor de reglas (7.3) y propone reescrituras que se verifican antes
+de mostrarlas (7.4). Solo la API habla con él (la WebApp nunca), y **la API no depende de Ollama**: si no está
+arrancado, no tiene el modelo o tarda demasiado, `/analisis` funciona igual y la tarea de IA acaba en error con el
+motivo.
+
+- **Servicios** (`docker-compose.yml`): `ollama` (imagen `ollama/ollama:0.40.6`, versión fija, puerto `127.0.0.1:11434`, volumen
+  `ollama` con los modelos, GPU NVIDIA) y `ollama-modelo`, que descarga el modelo la primera vez y termina.
+- **Modelo**: `qwen2.5-coder:3b` (~2 GB), que cabe entero en 4 GB de VRAM y está entrenado con código y SQL. Se
+  cambia con la variable `OLLAMA_MODELO` (por ejemplo `OLLAMA_MODELO=llama3.2:3b docker compose up -d`). Un modelo
+  de 7B (~4,7 GB) no cabe en 4 GB de VRAM: Ollama lo reparte con la CPU y va mucho más lento.
+- **Cliente** (`ia/ollama.py`, con httpx): `estado()` (`/api/tags` y `/api/ps`) y `generar(mensajes, esquema)`
+  (`/api/chat` con `format`: la respuesta es JSON que cumple un JSON Schema, sin streaming y con temperatura 0).
+  Configuración: `OLLAMA_URL`, `OLLAMA_MODELO` y `OLLAMA_TIMEOUT` (120 s por respuesta; 2 s para conectar).
+- **Tareas asíncronas** (`ia/tareas.py`): el primer worker del proyecto. `POST /ia/tareas` devuelve el id al
+  momento y un único hilo hace las tareas por orden (la GPU no genera dos respuestas a la vez); `GET
+  /ia/tareas/{id}` dice cómo va (`posicion` en la cola si espera). Se guardan en memoria, se olvidan 10 minutos
+  después de terminar y como mucho esperan 10 a la vez. Para una aplicación local no hacen falta Celery ni Redis.
+- **Tarea de prueba** (`ia/prueba.py`, tipo `resumen`): resume en una frase qué hace el SQL. Solo comprueba la
+  integración de punta a punta (WebApp → API → cola → Ollama → GPU); las tareas reales son de 7.3 y 7.4.
+
+```bash
+docker compose up -d ollama ollama-modelo      # arrancar Ollama y descargar el modelo (solo la primera vez)
+curl http://127.0.0.1:8000/ia/estado
+# {"disponible": true, "modelo": "qwen2.5-coder:3b", "descargado": true, "procesador": "GPU", "error": null}
+curl -X POST http://127.0.0.1:8000/ia/tareas -H "Content-Type: application/json" \
+     -d '{"tipo": "resumen", "sql": "select count(*) from pedidos where estado = 'enviado'"}'
+# {"id": "5f0c...", "tipo": "resumen", "estado": "pendiente", "posicion": null, "resultado": null, ...}
+curl http://127.0.0.1:8000/ia/tareas/5f0c...
+# {"estado": "hecha", "resultado": {"resumen": "Cuenta los pedidos enviados.", "modelo": "qwen2.5-coder:3b",
+#  "procesador": "GPU"}, "segundos": 2.4, ...}
+```
+
+`procesador` es `GPU`, `CPU` o el reparto (`GPU 60 % / CPU 40 %`), como `ollama ps`; `null` si el modelo aún no está
+cargado (se carga con la primera tarea y se descarga tras 10 minutos sin uso). En un equipo sin GPU NVIDIA hay que
+quitar el bloque `deploy` del servicio `ollama`: funciona igual en CPU, pero más lento.
+
 **Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
 no se conecta al servidor. Con `bbdd`, la API comprueba que:
 
@@ -584,3 +625,7 @@ pytest
 
 Los tests de `test_creacion.py` que necesitan PostgreSQL se saltan si no está arrancado
 (`docker compose up -d`); crean BBDD `test_...` y las borran al terminar.
+
+Los de `test_ia.py` (parte 7.2) usan un Ollama falso (`httpx.MockTransport`): no necesitan Ollama ni GPU. El último
+usa el Ollama de verdad (`OLLAMA_URL`, por defecto `http://127.0.0.1:11434`) y se salta si no está arrancado o no
+tiene el modelo.

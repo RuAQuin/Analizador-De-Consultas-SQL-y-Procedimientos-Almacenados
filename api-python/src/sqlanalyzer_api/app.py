@@ -21,6 +21,7 @@ from .plano_datos import (FICHERO_DUMP, Conexion, analizar_bbdd, analizar_depend
 from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar, marca_error, parametros,
                               parsear, plan_generico, plan_real, recomendar, revisar_destino)
 from .plano_datos.ddl import linea_columna
+from .ia import ClienteOllama, ColaTareas, Tarea, resumir
 
 app = FastAPI(title="SQL Analyzer API", version="0.1.0")
 
@@ -725,3 +726,84 @@ def _fks(fks) -> list[ClaveForaneaDto]:
 
 def _errores(errores) -> list[ErrorDdlDto]:
     return [ErrorDdlDto(mensaje=e.mensaje, linea=e.linea, columna=e.columna) for e in errores]
+
+
+# --- Parte 7.2: Ollama en el proyecto ---
+
+# Cola de tareas de IA de la API (un worker: la GPU no genera dos respuestas a la vez).
+_COLA = ColaTareas()
+
+
+def ollama() -> ClienteOllama:
+    """Cliente de Ollama (los tests lo sustituyen por uno con un Ollama falso)."""
+    return ClienteOllama.desde_entorno()
+
+
+def cola() -> ColaTareas:
+    """Cola de tareas de IA (los tests la sustituyen)."""
+    return _COLA
+
+
+# ¿Se puede usar la IA?
+class EstadoIaDto(BaseModel):
+    disponible: bool
+    modelo: str
+    # Si el modelo está descargado en Ollama.
+    descargado: bool = False
+    # Dónde está cargado el modelo: GPU, CPU o repartido. None si no está cargado (se carga en la primera tarea).
+    procesador: str | None = None
+    error: str | None = None
+
+
+# Tarea que se pide a la IA. 7.2: solo «resumen» (prueba de la integración); 7.3 y 7.4 añadirán las suyas.
+class PeticionTareaIa(BaseModel):
+    tipo: Literal["resumen"] = "resumen"
+    sql: str = Field(min_length=1, max_length=MAX_SQL)
+
+
+# Tarea de IA y cómo va.
+class TareaIaDto(BaseModel):
+    # None si no se ha llegado a crear (Ollama no disponible).
+    id: str | None = None
+    tipo: str
+    # pendiente, en_curso, hecha o error.
+    estado: str
+    # Tareas por delante en la cola (solo si está pendiente).
+    posicion: int | None = None
+    # Lo que ha generado (solo si está hecha). En «resumen»: resumen, modelo y procesador.
+    resultado: dict | None = None
+    error: str | None = None
+    # Desde que se creó.
+    segundos: float = 0
+
+
+@app.get("/ia/estado", response_model=EstadoIaDto)
+def estado_ia(cliente: ClienteOllama = Depends(ollama)) -> EstadoIaDto:
+    """Parte 7.2. ¿Está Ollama arrancado y tiene el modelo? Nunca falla: si no, disponible=False y el motivo."""
+    return EstadoIaDto(**vars(cliente.estado()))
+
+
+@app.post("/ia/tareas", response_model=TareaIaDto)
+def crear_tarea_ia(peticion: PeticionTareaIa, cliente: ClienteOllama = Depends(ollama),
+                   tareas: ColaTareas = Depends(cola)) -> TareaIaDto:
+    """Parte 7.2. Encola una tarea de IA y devuelve su id al momento (no espera al modelo). Si Ollama no está
+    disponible, la tarea no se crea: estado «error» con el motivo."""
+    estado = cliente.estado()
+    if not estado.disponible:
+        return TareaIaDto(tipo=peticion.tipo, estado="error", error=estado.error)
+    sql = peticion.sql
+    return _tarea(tareas.crear(peticion.tipo, lambda: resumir(cliente, sql)))
+
+
+@app.get("/ia/tareas/{id}", response_model=TareaIaDto)
+def consultar_tarea_ia(id: str, tareas: ColaTareas = Depends(cola)) -> TareaIaDto:
+    """Parte 7.2. Cómo va la tarea. 404 si no existe o ha caducado (se olvida unos minutos después de terminar)."""
+    tarea = tareas.consultar(id)
+    if tarea is None:
+        raise HTTPException(404, "No existe la tarea de IA (o ha caducado)")
+    return _tarea(tarea)
+
+
+def _tarea(t: Tarea) -> TareaIaDto:
+    return TareaIaDto(id=t.id, tipo=t.tipo, estado=t.estado, posicion=t.posicion, resultado=t.resultado,
+                      error=t.error, segundos=t.segundos)

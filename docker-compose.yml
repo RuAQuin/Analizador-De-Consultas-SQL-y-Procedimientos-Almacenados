@@ -1,10 +1,10 @@
-# Entorno del Analizador SQL: PostgreSQL objetivo + API Python.
+# Entorno del Analizador SQL: PostgreSQL objetivo + API Python + Ollama (IA local, parte 7.2 del módulo 2).
 # La WebApp Spring Boot se arranca aparte (mvn spring-boot:run) y llama a la API
 # en http://127.0.0.1:8000; nunca se conecta directamente a PostgreSQL.
 #
 #   docker compose up -d --build      # arrancar
 #   docker compose down               # parar (los datos se conservan)
-#   docker compose down -v            # parar y borrar BBDD y dumps
+#   docker compose down -v            # parar y borrar BBDD, dumps y el modelo de Ollama
 
 services:
   postgres:
@@ -52,6 +52,11 @@ services:
       DIRECTORIO_DUMPS: /datos/dumps
       # Paso 9: si el usuario indica «localhost» como otro servidor, es su equipo, no el contenedor de la API.
       HOST_LOCAL: host.docker.internal
+      # Parte 7.2: Ollama (servicio «ollama») y el modelo que usa. Si Ollama no está, el análisis funciona sin IA.
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODELO: ${OLLAMA_MODELO:-qwen2.5-coder:3b}
+      # Segundos máximos de una respuesta del modelo (la primera tarda más: lo carga en la GPU).
+      OLLAMA_TIMEOUT: "120"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Solo en 127.0.0.1: la API no tiene login, así que solo la usa la WebApp de este equipo (los roles están en ella).
@@ -69,6 +74,50 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+
+  # Parte 7.2 del módulo 2: Ollama, el modelo de lenguaje local que redacta y propone reescrituras de SQL.
+  # La API no depende de él (sin depends_on): si no arranca o no tiene el modelo, todo lo demás funciona.
+  ollama:
+    image: ollama/ollama:0.40.6
+    container_name: sqlanalyzer-ollama
+    # Solo en 127.0.0.1, como la API: Ollama no tiene login.
+    ports:
+      - "127.0.0.1:${OLLAMA_PUERTO_HOST:-11434}:11434"
+    volumes:
+      # Los modelos descargados (~2 GB): se conservan entre arranques.
+      - ollama:/root/.ollama
+    environment:
+      # Una respuesta a la vez y un modelo cargado: la GPU de 4 GB no da para más (la API ya hace cola).
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    # GPU NVIDIA (Docker Desktop con WSL2 y el driver de NVIDIA en Windows). En un equipo sin GPU NVIDIA, quitar
+    # este bloque: Ollama funciona igual en CPU, pero mucho más lento.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia # Tarjeta gráfica NVIDIA (CUDA) para Ollama; si no hay, quitar este bloque.
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Descarga el modelo en el volumen de Ollama la primera vez (las siguientes, comprueba que está y termina).
+  # Cambiar de modelo: OLLAMA_MODELO=llama3.2:3b docker compose up -d
+  ollama-modelo:
+    image: ollama/ollama:0.40.6
+    container_name: sqlanalyzer-ollama-modelo
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODELO:-qwen2.5-coder:3b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
 
   # Solo para probar el paso 9 («restaurar en otro servidor») sin tener otro equipo: un servidor aparte (otro
   # puerto y otra contraseña). No arranca con «docker compose up»; se arranca con
@@ -94,3 +143,4 @@ volumes:
   pgdata:
   dumps:
   otro-equipo:
+  ollama:

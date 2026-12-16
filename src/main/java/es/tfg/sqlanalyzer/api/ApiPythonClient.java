@@ -110,6 +110,23 @@ public class ApiPythonClient {
         return post("/analisis", cuerpo, AnalisisConsulta.class);
     }
 
+    // Parte 7.2: encola en la API una tarea de IA (Ollama) sobre el SQL y devuelve su id al momento (no espera al
+    // modelo). Si Ollama no está disponible, la tarea vuelve con estado "error" y el motivo (sin id).
+    public TareaIa crearTareaIa(String tipo, String sql) {
+        return post("/ia/tareas", Map.of("tipo", tipo, "sql", sql), TareaIa.class);
+    }
+
+    // Parte 7.2: cómo va la tarea de IA «id». Null si no existe o ha caducado.
+    public TareaIa tareaIa(String id) {
+        try {
+            return rest.get().uri("/ia/tareas/{id}", id).exchange((peticion, respuesta) ->
+                    // 404: no existe o ha caducado.
+                    respuesta.getStatusCode().is2xxSuccessful() ? respuesta.bodyTo(TareaIa.class) : null);
+        } catch (RestClientException e) {
+            throw sinApi(e);
+        }
+    }
+
     // Paso 8.2: BBDD objetivo registradas, la última primero.
     public List<BbddRegistrada> listarRegistro() {
         // Llama a la API Python para obtener el registro de BBDD objetivo y lo devuelve como una lista de objetos BbddRegistrada.

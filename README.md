@@ -6,7 +6,7 @@ Burgos). Tiene tres módulos:
 | Módulo | Qué hace | Estado |
 |--------|----------|--------|
 | 1. Generación de BBDD | A partir de un DDL y del número de filas de cada tabla, crea la BBDD en PostgreSQL, la llena de datos, la analiza (ANALYZE), la exporta con `pg_dump` y la registra como BBDD objetivo. Opcionalmente, la restaura en el PostgreSQL de otro equipo | Hecho |
-| 2. Análisis de consultas | Análisis estático con pglast, EXPLAIN, formato SQL y recomendaciones | En curso: partes 1 (SQL y BBDD objetivo), 2 (error de sintaxis y SQL formateado), 3 (análisis estático), 4 (¿SELECT o DML?), 5 (parámetros → plan genérico), 6 (valores → EXPLAIN ANALYZE) y 7.1 (motor de reglas y recomendaciones) |
+| 2. Análisis de consultas | Análisis estático con pglast, EXPLAIN, formato SQL y recomendaciones | En curso: partes 1 (SQL y BBDD objetivo), 2 (error de sintaxis y SQL formateado), 3 (análisis estático), 4 (¿SELECT o DML?), 5 (parámetros → plan genérico), 6 (valores → EXPLAIN ANALYZE), 7.1 (motor de reglas y recomendaciones) y 7.2 (Ollama en el proyecto) |
 | 3. Logs JPA/Hibernate | Cargar un `.txt` de logs, extraer las consultas y analizarlas | Pendiente (solo la subida del fichero) |
 
 ## Arquitectura
@@ -15,21 +15,27 @@ Burgos). Tiene tres módulos:
 Navegador ──► WebApp (Spring Boot, :8080) ──REST──► API Python (FastAPI, :8000) ──► PostgreSQL (:5433)
                usuarios, roles y pantallas          parseo, generación de datos,      BBDD objetivo, dumps y
                (BBDD propia H2)                     pg_dump / pg_restore              repositorio de BBDD objetivo
+                                                            │
+                                                            └──► Ollama (:11434, GPU): IA local que redacta (módulo 2)
 ```
 
 - **La WebApp nunca se conecta a las BBDD**: solo muestra y llama a la API (`app.api.url`, variable `API_URL`).
 - **La API no guarda nada entre peticiones**: la WebApp le envía en cada paso el DDL y las filas que tiene en la
   sesión del usuario.
-- La API y PostgreSQL corren en Docker (`docker-compose.yml`) y solo se publican en `127.0.0.1`: la API no tiene
+- **Ollama solo lo usa la API** y es opcional: si no está arrancado, el análisis se hace igual sin la parte de IA.
+  Las tareas de IA van en segundo plano: la página del análisis no espera al modelo (`static/js/ia.js` pregunta
+  cómo va).
+- La API, PostgreSQL y Ollama corren en Docker (`docker-compose.yml`) y solo se publican en `127.0.0.1`: la API no tiene
   login, así que los roles de la WebApp no se pueden saltar por ella.
 
 La API (endpoints, pasos del módulo 1 y sus tests) se documenta en [`api-python/README.md`](api-python/README.md).
 
 ## Arrancar
 
-Requisitos: Docker Desktop, Java 21 y Maven.
+Requisitos: Docker Desktop, Java 21 y Maven. Para la IA local (opcional), unos 6 GB de disco (imagen de Ollama y
+modelo) y, para que vaya rápida, una GPU NVIDIA (con 4 GB de VRAM basta).
 
-1. **API y PostgreSQL** (desde esta carpeta):
+1. **API, PostgreSQL y Ollama** (desde esta carpeta; la primera vez se descarga el modelo de IA, ~2 GB):
    ```bash
    docker compose up -d --build --wait
    ```
@@ -41,7 +47,7 @@ Requisitos: Docker Desktop, Java 21 y Maven.
    ```
 3. Abrir http://localhost:8080 y entrar con uno de los usuarios iniciales (ver abajo).
 
-Para parar: `docker compose down` (se conservan BBDD y dumps) o `docker compose down -v` (se borran).
+Para parar: `docker compose down` (se conservan BBDD, dumps y el modelo) o `docker compose down -v` (se borran).
 
 ## Configuración de la WebApp
 
@@ -121,6 +127,7 @@ src/main/resources
 ├── application.properties
 ├── static/css/app.css
 ├── static/js/carga.js   reloj de la carga de datos (paso 6)
+├── static/js/ia.js      panel «Análisis con IA»: pregunta cómo va la tarea de Ollama (módulo 2, parte 7.2)
 └── templates/           login, registro, dashboard, bbdd, analisis, logs, usuarios, usuario-form,
                          acceso-denegado, error, fragments/layout
 ```

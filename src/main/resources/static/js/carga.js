@@ -32,6 +32,7 @@
         queda.textContent = "";
     }
 
+    // El reloj se muestra tras ESPERA ms sin respuesta; luego se pregunta cada CADA ms cómo va la carga.
     form.addEventListener("submit", function () {
         const inicio = Date.now();
         let fase = null;
@@ -47,6 +48,7 @@
             return "quedan ~" + minutos(segundos * (p.total - p.hechas) / p.hechas) + " de esta fase";
         }
 
+        // Muestra la fase, la tabla, las filas hechas y el porcentaje; si se ha hecho toda la fase 1, pasa a la fase 2.
         function mostrar(p) {
             if (p.fase !== fase) {
                 fase = p.fase;
@@ -66,6 +68,7 @@
             queda.textContent = estimar(p);
         }
 
+        // Pregunta a la WebApp cómo va la carga y muestra el progreso; si no responde, se mantiene lo último que se ha mostrado.
         async function actualizar() {
             tiempo.textContent = minutos((Date.now() - inicio) / 1000);
             try {

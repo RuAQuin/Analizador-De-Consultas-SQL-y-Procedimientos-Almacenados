@@ -9,6 +9,7 @@ import es.tfg.sqlanalyzer.api.Hallazgo;
 import es.tfg.sqlanalyzer.api.NodoPlan;
 import es.tfg.sqlanalyzer.api.PlanEjecucion;
 import es.tfg.sqlanalyzer.api.Recomendacion;
+import es.tfg.sqlanalyzer.api.TareaIa;
 import es.tfg.sqlanalyzer.model.BbddPropietario;
 import es.tfg.sqlanalyzer.repository.BbddPropietarioRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,10 +19,12 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
@@ -566,5 +569,105 @@ class AnalisisTests {
         org.junit.jupiter.api.Assertions.assertEquals(0, rec.nodo());
         org.junit.jupiter.api.Assertions.assertTrue(rec.confirmada());
         org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(0), r.nodosConRecomendacion());
+    }
+
+    // --- Parte 7.2: IA local (Ollama) en segundo plano ---
+
+    private static TareaIa pendiente(String id) {
+        return new TareaIa(id, "resumen", "pendiente", 0, null, null, 0.0);
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // El análisis se muestra sin esperar a la IA: la página lleva la URL de la tarea para que ia.js pregunte.
+    void laTareaDeIaSeCreaYSeMuestraSinEsperarla() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(recibido("CONSULTA", "mia"));
+        when(api.crearTareaIa("resumen", "SELECT 1")).thenReturn(pendiente("abc123"));
+        var sesion = new MockHttpSession();
+        mvc.perform(post("/analisis").with(csrf()).session(sesion)
+                .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString("Análisis con IA (Ollama)")))
+           .andExpect(content().string(containsString("data-tarea-ia=\"/analisis/ia/abc123\"")))
+           .andExpect(content().string(containsString("Esperando a Ollama…")))
+           .andExpect(content().string(containsString("/js/ia.js")));
+        // ia.js pregunta por la tarea con la misma sesión: la WebApp la reenvía a la API.
+        when(api.tareaIa("abc123")).thenReturn(new TareaIa("abc123", "resumen", "hecha", null,
+                Map.of("resumen", "Devuelve el número 1", "modelo", "qwen2.5-coder:3b", "procesador", "GPU"), null, 3.2));
+        mvc.perform(get("/analisis/ia/abc123").session(sesion))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.estado").value("hecha"))
+           .andExpect(jsonPath("$.resultado.resumen").value("Devuelve el número 1"))
+           .andExpect(jsonPath("$.resultado.procesador").value("GPU"));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Solo se pueden consultar las tareas creadas en la propia sesión: las demás, 404 sin preguntar a la API.
+    void noSePuedeConsultarUnaTareaAjena() throws Exception {
+        mvc.perform(get("/analisis/ia/de-otro")).andExpect(status().isNotFound());
+        verify(api, never()).tareaIa(anyString());
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Tarea caducada en la API: 404 (ia.js lo explica).
+    void tareaCaducada() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(recibido("CONSULTA", "mia"));
+        when(api.crearTareaIa(anyString(), anyString())).thenReturn(pendiente("vieja"));
+        var sesion = new MockHttpSession();
+        mvc.perform(post("/analisis").with(csrf()).session(sesion).param("sql", "SELECT 1").param("tipo", "CONSULTA"));
+        when(api.tareaIa("vieja")).thenReturn(null);
+        mvc.perform(get("/analisis/ia/vieja").session(sesion)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Ollama no disponible: se dice por qué y el resto del análisis se muestra igual.
+    void sinOllamaElAnalisisSeMuestraIgual() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(recibido("CONSULTA", "mia"));
+        when(api.crearTareaIa(anyString(), anyString())).thenReturn(new TareaIa(null, "resumen", "error", null, null,
+                "Ollama no responde en http://ollama:11434: no se puede conectar", 0.0));
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString("SQL correcto (consulta, SelectStmt) para «mia»")))
+           .andExpect(content().string(containsString("IA no disponible: Ollama no responde en http://ollama:11434: no se puede conectar. El resto del análisis no depende de ella.")))
+           .andExpect(content().string(not(containsString("data-tarea-ia"))));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // La API no responde al crear la tarea: tampoco rompe el análisis.
+    void apiCaidaAlCrearLaTarea() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(recibido("CONSULTA", "mia"));
+        when(api.crearTareaIa(anyString(), anyString())).thenThrow(new ApiNoDisponibleException("No se ha podido contactar con la API Python", null));
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA"))
+           .andExpect(status().isOk())
+           .andExpect(content().string(containsString("IA no disponible: No se ha podido contactar con la API Python.")));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Casilla «Redactar con IA local» desmarcada: no se pide nada a la IA.
+    void sinLaCasillaNoSePideNadaALaIa() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(recibido("CONSULTA", "mia"));
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA")
+                .param("_redactarIa", "on"))
+           .andExpect(content().string(containsString("No se ha pedido la redacción con IA.")));
+        verify(api, never()).crearTareaIa(anyString(), anyString());
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // SQL con error de sintaxis: no hay panel de IA ni tarea.
+    void conErrorDeSintaxisNoHayTareaDeIa() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(conError(new ErrorDdl("syntax error at or near \"FORM\"", 1, 10), "SELECT * FORM a"));
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT * FORM a").param("tipo", "CONSULTA"))
+           .andExpect(content().string(not(containsString("Análisis con IA (Ollama)"))));
+        verify(api, never()).crearTareaIa(anyString(), anyString());
     }
 }

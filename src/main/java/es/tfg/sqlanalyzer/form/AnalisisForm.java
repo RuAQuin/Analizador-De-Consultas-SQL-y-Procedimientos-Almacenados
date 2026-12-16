@@ -35,4 +35,8 @@ public class AnalisisForm {
 
     // Casilla de verificación para mostrar o no el SQL formateado. Lo formatea la API con pglast; el SQL se envía tal cual. Por defecto, activada.
     private boolean formatear = true;
+
+    // Parte 7.2: pedir a la IA local (Ollama) que redacte sobre el análisis. Se hace en segundo plano: el resultado
+    // se muestra sin esperarla. Por defecto, activada (si Ollama no está, se indica y el análisis no cambia).
+    private boolean redactarIa = true;
 }
