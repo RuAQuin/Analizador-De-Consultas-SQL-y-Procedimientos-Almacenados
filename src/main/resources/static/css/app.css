@@ -332,6 +332,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .hallazgo:last-child { border-bottom: 0; }
 .hallazgo-titulo { margin: 0 0 .35rem; display: flex; gap: .5rem; align-items: baseline; }
 .hallazgo-titulo .etiqueta { margin-left: 0; flex-shrink: 0; }
+/* Parte 7.3: secciones del panel «Análisis con IA». */
+.ia-seccion + .ia-seccion { margin-top: 1.25rem; padding-top: .75rem; border-top: 1px solid var(--line); }
 /* Parte 4: si se hará EXPLAIN o solo análisis estático. */
 .clasificacion { display: flex; gap: .5rem; align-items: baseline; margin: .5rem 0; }
 .clasificacion .etiqueta { margin-left: 0; flex-shrink: 0; }

@@ -123,7 +123,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Con su BBDD: se envía a la API y se muestra el resultado en la misma página.
     void analizaConSuBbdd() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true)).thenReturn(recibido("CONSULTA", "mia"));
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true, true)).thenReturn(recibido("CONSULTA", "mia"));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(status().isOk())
@@ -135,12 +135,12 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Sin BBDD («Ninguna»): se envía null y solo habrá análisis estático. El tipo llega a la API.
     void sinBbddSoloAnalisisEstatico() throws Exception {
-        when(api.analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true, true, true)).thenReturn(recibido("PROCEDIMIENTO", null));
+        when(api.analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true, true, true, true)).thenReturn(recibido("PROCEDIMIENTO", null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "CALL p()").param("tipo", "PROCEDIMIENTO").param("bbddDestino", ""))
            .andExpect(content().string(containsString(
                    "SQL correcto (procedimiento, SelectStmt) sin BBDD objetivo: solo análisis estático.")));
-        verify(api).analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true, true, true);
+        verify(api).analizarConsulta("CALL p()", "PROCEDIMIENTO", null, true, true, true, true);
     }
 
     @Test
@@ -154,14 +154,14 @@ class AnalisisTests {
                .andExpect(model().attributeHasFieldErrors("form", "bbddDestino"))
                .andExpect(content().string(containsString("Elige una de tus BBDD objetivo del módulo 1")));
         }
-        verify(api, never()).analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean());
+        verify(api, never()).analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean());
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Si la API rechaza la BBDD (por ejemplo, se ha borrado justo antes), se muestra su motivo.
     void erroresDeLaApiSeMuestran() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true)).thenReturn(conError(
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true, true)).thenReturn(conError(
                 new ErrorDdl("«mia» está en el registro, pero ya no existe en el servidor", null, null), null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -174,7 +174,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // API parada al analizar: aviso, y el SQL escrito se conserva.
     void apiNoDisponibleAlAnalizar() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenThrow(new ApiNoDisponibleException("No se ha podido contactar con la API Python", null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 42").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -198,7 +198,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 2: error de sintaxis con su posición y la línea marcada con «^».
     void errorDeSintaxisConPosicionYMarca() throws Exception {
-        when(api.analizarConsulta("SELECT * FORM clientes", "CONSULTA", null, true, true, true)).thenReturn(conError(
+        when(api.analizarConsulta("SELECT * FORM clientes", "CONSULTA", null, true, true, true, true)).thenReturn(conError(
                 new ErrorDdl("Error de sintaxis: syntax error at or near \"FORM\"", 1, 10),
                 "SELECT * FORM clientes\n         ^"));
         mvc.perform(post("/analisis").with(csrf())
@@ -212,7 +212,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 2: el SQL formateado se muestra en su panel, escapado (el SQL puede llevar «<»).
     void sqlFormateadoEscapado() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
                 true, List.of(), "CONSULTA", null, null, null, "SelectStmt", "SELECT '<b>negrita</b>'\nFROM t",
                 List.of(), "fp", List.of("t"), List.of(), "DQL", false, "DQL: ..."));
         mvc.perform(post("/analisis").with(csrf())
@@ -225,21 +225,21 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 2: con la casilla «Formatear SQL» desmarcada se pide sin formato y se indica en el panel.
     void sinFormatear() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", null, true, false, true)).thenReturn(new AnalisisConsulta(true,
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", null, true, false, true, true)).thenReturn(new AnalisisConsulta(true,
                 List.of(), "CONSULTA", null, null, null, "SelectStmt", null, List.of(), "fp", List.of(), List.of(),
                 "DQL", false, "DQL: ..."));
         // Una casilla desmarcada no se envía: solo su marca oculta «_formatear».
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("_formatear", "on"))
            .andExpect(content().string(containsString("-- No se ha pedido formatear el SQL")));
-        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, true, false, true);
+        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, true, false, true, true);
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 2: los avisos que no impiden el análisis (por ejemplo, que no se haya podido formatear) se muestran.
     void avisosDeLaApi() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(new AnalisisConsulta(
                 true, List.of(), "CONSULTA", null, null, null, "SelectStmt", null,
                 List.of("No se ha podido formatear el SQL (ValueError): se muestra tal cual"), "fp", List.of(), List.of(), "DQL", false,
                 "DQL: ..."));
@@ -257,7 +257,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 3: las malas prácticas se muestran con su gravedad, su posición y marca (si la tienen) y su recomendación.
     void malasPracticasSeMuestran() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(conHallazgos(
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(conHallazgos(
                 List.of(new Hallazgo("SIN_WHERE", "GRAVE", "UPDATE sin WHERE: modifica todas las filas de la tabla",
                                 "Si no es lo que quieres, añade un WHERE que limite las filas", null, null, null),
                         new Hallazgo("SELECT_ASTERISCO", "AVISO", "SELECT *: se leen todas las columnas",
@@ -278,7 +278,7 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 3: sin malas prácticas se dice explícitamente.
     void sinMalasPracticas() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(conHallazgos(List.of()));
         mvc.perform(post("/analisis").with(csrf()).param("sql", "select id from clientes").param("tipo", "CONSULTA"))
            .andExpect(content().string(containsString("No se han detectado malas prácticas estructurales.")));
@@ -288,19 +288,19 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 3: con la casilla «Análisis estático» desmarcada se pide sin él y se indica en el panel.
     void sinAnalisisEstatico() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", null, false, true, true)).thenReturn(conHallazgos(null));
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", null, false, true, true, true)).thenReturn(conHallazgos(null));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("formatear", "true")
                 .param("_analisisEstatico", "on"))
            .andExpect(content().string(containsString("No se ha pedido el análisis estático.")));
-        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, false, true, true);
+        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, false, true, true, true);
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Parte 4: un SELECT con BBDD objetivo admite EXPLAIN; se dice en Resultado. Sin parámetros: «tiene sus valores».
     void selectConBbddAdmiteExplain() throws Exception {
-        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true)).thenReturn(recibido("CONSULTA", "mia"));
+        when(api.analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true, true)).thenReturn(recibido("CONSULTA", "mia"));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString(">EXPLAIN</span>")))
@@ -319,12 +319,12 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // La casilla «Permitir EXPLAIN ANALYZE» desmarcada llega a la API como analyze=false.
     void laCasillaAnalyzeLlegaALaApi() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(sinParametros(null));
         mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA")
                 .param("bbddDestino", "mia").param("analisisEstatico", "true").param("formatear", "true")
                 .param("_permitirAnalyze", "on"));
-        verify(api).analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, false);
+        verify(api).analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, false, true);
     }
 
     @Test
@@ -336,7 +336,7 @@ class AnalisisTests {
                 new NodoPlan(1, "Seq Scan", "a", null, 0, 150, 10000, 8, List.of(), 1.5, 10000.0, 1L, 38L, 2L, 1.0),
                 new NodoPlan(1, "Index Scan", "b", "b_pkey", 0.2, 8, 1, 4, List.of(), 0.0, 0.0, 0L, 0L, 0L, null)),
                 null, null, null, null, null, true, 0.125, 3.5);
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(sinParametros(plan));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -358,7 +358,7 @@ class AnalisisTests {
         var plan = new PlanEjecucion("ANALYZE", List.of(), 8.0, List.of(
                 new NodoPlan(0, "ModifyTable", "a", null, 0, 8, 0, 0, List.of("Operation: Delete"), 0.5, 0.0, 1L, 3L, 0L, 1.0)),
                 null, null, null, null, null, false, 0.1, 0.6);
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(sinParametros(plan));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "delete from a where id = 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -375,7 +375,7 @@ class AnalisisTests {
         var plan = new PlanEjecucion("EXPLAIN", List.of(), 0.01, List.of(
                 new NodoPlan(0, "Result", null, null, 0, 0.01, 1, 8, List.of())),
                 null, null, null, null, motivo, null, null, null);
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(sinParametros(plan));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select nextval('s')").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -423,7 +423,7 @@ class AnalisisTests {
                 new NodoPlan(1, "Seq Scan", "pedidos p", null, 0, 20, 100, 20, List.of("Filter: (total > $1)")),
                 new NodoPlan(2, "Index Scan", "clientes c", "clientes_pkey", 0.15, 1.2, 1, 20,
                         List.of("Index Cond: (id = $2)"))), null, null, null, null);
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString(">$1, $2</dd>")))
@@ -445,7 +445,7 @@ class AnalisisTests {
         var plan = new PlanEjecucion("GENERIC_PLAN", List.of(1), null, List.of(),
                 "PostgreSQL no ha podido planificar la consulta: relation \"no_existe\" does not exist", 2, 6,
                 "from no_existe\n     ^");
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(conPlan(plan));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select *\nfrom no_existe\nwhere id = $1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString("relation &quot;no_existe&quot; does not exist")))
@@ -482,7 +482,7 @@ class AnalisisTests {
     void ddlSoloAnalisisEstatico() throws Exception {
         String motivo = "DDL: las sentencias de definición (CREATE, ALTER, DROP...) no tienen plan de ejecución:"
                 + " solo análisis estático";
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(
                 new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "IndexStmt", null, List.of(),
                         "fp", List.of("clientes"), List.of(), "DDL", false, motivo));
         mvc.perform(post("/analisis").with(csrf())
@@ -517,7 +517,7 @@ class AnalisisTests {
                         "pglast + EXPLAIN", true, 0, List.of("FUNCION_EN_COLUMNA")),
                 new Recomendacion("PARAMETROS_SIN_VALORES", "INFO", "La consulta tiene parámetros sin valor ($1)",
                         "Escribe la consulta con valores reales", null, null, "pglast", true, null, List.of()));
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(conRecomendaciones(plan, recomendaciones));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -541,13 +541,13 @@ class AnalisisTests {
         var plan = new PlanEjecucion("ANALYZE", List.of(), 8.3, List.of(
                 new NodoPlan(0, "Index Scan", "a", "a_pkey", 0.29, 8.3, 1, 9, List.of())),
                 null, null, null, null, null, true, 0.1, 0.05);
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(conRecomendaciones(plan, List.of()));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString("El plan no muestra ninguna de las patologías del motor de reglas.")))
            .andExpect(content().string(not(containsString(">Recomendación</span>"))));
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(conRecomendaciones(null, List.of()));
         mvc.perform(post("/analisis").with(csrf())
                 .param("sql", "select ...").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
@@ -571,34 +571,57 @@ class AnalisisTests {
         org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(0), r.nodosConRecomendacion());
     }
 
-    // --- Parte 7.2: IA local (Ollama) en segundo plano ---
+    // --- Partes 7.2 y 7.3: IA local (Ollama) en segundo plano ---
+
+    // Respuesta de la API con la tarea de IA que ha creado (parte 7.3: la crea /analisis con los hechos).
+    private static AnalisisConsulta conTareaIa(TareaIa tarea) {
+        var r = recibido("CONSULTA", "mia");
+        return new AnalisisConsulta(r.valido(), r.errores(), r.tipo(), r.bbdd(), r.version(), r.marca(), r.sentencia(),
+                r.formateado(), r.avisos(), r.fingerprint(), r.tablas(), r.hallazgos(), r.categoria(), r.explain(),
+                r.motivo(), r.parametros(), r.plan(), r.recomendaciones(), tarea);
+    }
 
     private static TareaIa pendiente(String id) {
-        return new TareaIa(id, "resumen", "pendiente", 0, null, null, 0.0);
+        return new TareaIa(id, "analisis", "pendiente", 0, null, null, 0.0);
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
-    // El análisis se muestra sin esperar a la IA: la página lleva la URL de la tarea para que ia.js pregunte.
-    void laTareaDeIaSeCreaYSeMuestraSinEsperarla() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+    // La casilla viene marcada: se pide a la API que la IA redacte el análisis (ia = true).
+    void seLePideALaApiQueRedacteConIa() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(recibido("CONSULTA", "mia"));
-        when(api.crearTareaIa("resumen", "SELECT 1")).thenReturn(pendiente("abc123"));
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"));
+        verify(api).analizarConsulta("SELECT 1", "CONSULTA", "mia", true, true, true, true);
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // El análisis se muestra sin esperar a la IA: la página lleva la URL de la tarea para que ia.js pregunte. Lo que
+    // lleva redactado (las secciones) se reenvía tal cual.
+    void laTareaDeIaSeMuestraSinEsperarla() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(conTareaIa(pendiente("abc123")));
         var sesion = new MockHttpSession();
         mvc.perform(post("/analisis").with(csrf()).session(sesion)
                 .param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString("Análisis con IA (Ollama)")))
            .andExpect(content().string(containsString("data-tarea-ia=\"/analisis/ia/abc123\"")))
            .andExpect(content().string(containsString("Esperando a Ollama…")))
+           .andExpect(content().string(containsString("la opinión estática es suya y no está confirmada")))
+           .andExpect(content().string(containsString("pero nunca contradice al motor de reglas")))
            .andExpect(content().string(containsString("/js/ia.js")));
         // ia.js pregunta por la tarea con la misma sesión: la WebApp la reenvía a la API.
-        when(api.tareaIa("abc123")).thenReturn(new TareaIa("abc123", "resumen", "hecha", null,
-                Map.of("resumen", "Devuelve el número 1", "modelo", "qwen2.5-coder:3b", "procesador", "GPU"), null, 3.2));
+        var seccion = Map.<String, Object>of("seccion", "legibilidad", "titulo", "Explicación de las malas prácticas",
+                "estado", "hecha", "confirmada", true,
+                "items", List.of(Map.of("ref", "H1", "titulo", "SELECT *", "texto", "Trae todas las columnas.")));
+        when(api.tareaIa("abc123")).thenReturn(new TareaIa("abc123", "analisis", "en_curso", null,
+                Map.of("modelo", "qwen2.5-coder:3b", "secciones", List.of(seccion)), null, 3.2));
         mvc.perform(get("/analisis/ia/abc123").session(sesion))
            .andExpect(status().isOk())
-           .andExpect(jsonPath("$.estado").value("hecha"))
-           .andExpect(jsonPath("$.resultado.resumen").value("Devuelve el número 1"))
-           .andExpect(jsonPath("$.resultado.procesador").value("GPU"));
+           .andExpect(jsonPath("$.estado").value("en_curso"))
+           .andExpect(jsonPath("$.resultado.secciones[0].seccion").value("legibilidad"))
+           .andExpect(jsonPath("$.resultado.secciones[0].items[0].texto").value("Trae todas las columnas."));
     }
 
     @Test
@@ -613,9 +636,8 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Tarea caducada en la API: 404 (ia.js lo explica).
     void tareaCaducada() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
-                .thenReturn(recibido("CONSULTA", "mia"));
-        when(api.crearTareaIa(anyString(), anyString())).thenReturn(pendiente("vieja"));
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(conTareaIa(pendiente("vieja")));
         var sesion = new MockHttpSession();
         mvc.perform(post("/analisis").with(csrf()).session(sesion).param("sql", "SELECT 1").param("tipo", "CONSULTA"));
         when(api.tareaIa("vieja")).thenReturn(null);
@@ -626,10 +648,9 @@ class AnalisisTests {
     @WithMockUser(username = "pepe", roles = "USUARIO")
     // Ollama no disponible: se dice por qué y el resto del análisis se muestra igual.
     void sinOllamaElAnalisisSeMuestraIgual() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
-                .thenReturn(recibido("CONSULTA", "mia"));
-        when(api.crearTareaIa(anyString(), anyString())).thenReturn(new TareaIa(null, "resumen", "error", null, null,
-                "Ollama no responde en http://ollama:11434: no se puede conectar", 0.0));
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(conTareaIa(new TareaIa(null, "analisis", "error", null, null,
+                        "Ollama no responde en http://ollama:11434: no se puede conectar", 0.0)));
         mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA").param("bbddDestino", "mia"))
            .andExpect(content().string(containsString("SQL correcto (consulta, SelectStmt) para «mia»")))
            .andExpect(content().string(containsString("IA no disponible: Ollama no responde en http://ollama:11434: no se puede conectar. El resto del análisis no depende de ella.")))
@@ -638,36 +659,23 @@ class AnalisisTests {
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
-    // La API no responde al crear la tarea: tampoco rompe el análisis.
-    void apiCaidaAlCrearLaTarea() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
-                .thenReturn(recibido("CONSULTA", "mia"));
-        when(api.crearTareaIa(anyString(), anyString())).thenThrow(new ApiNoDisponibleException("No se ha podido contactar con la API Python", null));
-        mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA"))
-           .andExpect(status().isOk())
-           .andExpect(content().string(containsString("IA no disponible: No se ha podido contactar con la API Python.")));
-    }
-
-    @Test
-    @WithMockUser(username = "pepe", roles = "USUARIO")
-    // Casilla «Redactar con IA local» desmarcada: no se pide nada a la IA.
+    // Casilla «Redactar con IA local» desmarcada: se pide el análisis sin IA (ia = false).
     void sinLaCasillaNoSePideNadaALaIa() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(recibido("CONSULTA", "mia"));
         mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT 1").param("tipo", "CONSULTA")
                 .param("_redactarIa", "on"))
            .andExpect(content().string(containsString("No se ha pedido la redacción con IA.")));
-        verify(api, never()).crearTareaIa(anyString(), anyString());
+        verify(api).analizarConsulta("SELECT 1", "CONSULTA", null, true, true, true, false);
     }
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
-    // SQL con error de sintaxis: no hay panel de IA ni tarea.
-    void conErrorDeSintaxisNoHayTareaDeIa() throws Exception {
-        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean()))
+    // SQL con error de sintaxis: no hay panel de IA.
+    void conErrorDeSintaxisNoHayPanelDeIa() throws Exception {
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
                 .thenReturn(conError(new ErrorDdl("syntax error at or near \"FORM\"", 1, 10), "SELECT * FORM a"));
         mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT * FORM a").param("tipo", "CONSULTA"))
            .andExpect(content().string(not(containsString("Análisis con IA (Ollama)"))));
-        verify(api, never()).crearTareaIa(anyString(), anyString());
     }
 }

@@ -1,18 +1,21 @@
-// Parte 7.2 del módulo 2: panel «Análisis con IA (Ollama)».
-// La API hace la tarea de IA en segundo plano; la página del análisis ya se ha mostrado. Cada CADA ms se pregunta
+// Partes 7.2 y 7.3 del módulo 2: panel «Análisis con IA (Ollama)».
+// La API redacta el análisis en segundo plano; la página del análisis ya se ha mostrado. Cada CADA ms se pregunta
 // a la WebApp cómo va (pendiente en la cola, en curso, hecha o error) hasta que termina, como el reloj de la carga.
+// 7.3: el resultado trae cuatro secciones (legibilidad, plan, recomendaciones y opinión estática); cada una se pinta
+// en cuanto está redactada, sin esperar a las demás. Todo se escribe con textContent: el texto del modelo nunca se
+// interpreta como HTML.
 (function () {
     "use strict";
 
     const CADA = 1000;          // ms entre consultas.
-    const LIMITE = 5 * 60000;   // ms máximos preguntando (la API corta antes: OLLAMA_TIMEOUT por tarea).
+    const LIMITE = 5 * 60000;   // ms máximos preguntando (la API corta antes: OLLAMA_TIMEOUT por sección).
 
     const panel = document.querySelector("[data-tarea-ia]");
     if (!panel) {
         return;
     }
     const estado = panel.querySelector(".ia-estado");
-    const texto = panel.querySelector(".ia-texto");
+    const contenedor = panel.querySelector(".ia-secciones");
     const fuente = panel.querySelector(".ia-fuente");
     const inicio = Date.now();
     let temporizador = null;
@@ -23,15 +26,87 @@
         return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
     }
 
-    // Termina el temporizador y muestra el mensaje final; si es vacío, desaparece el panel.
+    // Crea un elemento con su clase y su texto (nunca HTML).
+    function elemento(etiqueta, clase, texto) {
+        const e = document.createElement(etiqueta);
+        if (clase) {
+            e.className = clase;
+        }
+        if (texto) {
+            e.textContent = texto;
+        }
+        return e;
+    }
+
+    // Etiqueta de gravedad, como en los paneles de malas prácticas y recomendaciones.
+    function gravedad(g) {
+        const nombre = g === "GRAVE" ? "Grave" : (g === "AVISO" ? "Aviso" : "Info");
+        return elemento("span", "etiqueta etiqueta-" + String(g).toLowerCase(), nombre);
+    }
+
+    // Un texto redactado: título (con su gravedad o como código), el texto y la sugerencia si la hay.
+    function item(i) {
+        const div = elemento("div", "hallazgo");
+        const titulo = elemento("p", "hallazgo-titulo");
+        if (i.gravedad) {
+            titulo.appendChild(gravedad(i.gravedad));
+        }
+        titulo.appendChild(elemento(i.codigo ? "span" : "strong", i.codigo ? "code" : null, i.titulo));
+        div.appendChild(titulo);
+        div.appendChild(elemento("p", null, i.texto));
+        if (i.sugerencia) {
+            div.appendChild(elemento("p", "muted", "→ " + i.sugerencia));
+        }
+        return div;
+    }
+
+    // Una sección: título, si son hechos confirmados o la opinión de la IA, de dónde salen y su contenido o su estado.
+    function seccion(s) {
+        const div = elemento("div", "ia-seccion");
+        const titulo = elemento("p", "panel-subtitle", s.titulo + " ");
+        titulo.appendChild(elemento("span", "etiqueta " + (s.confirmada ? "etiqueta-info" : "etiqueta-aviso"),
+            s.confirmada ? "Redacta hechos confirmados" : "No confirmada"));
+        div.appendChild(titulo);
+        div.appendChild(elemento("p", "muted", s.fuente));
+        if (s.estado === "pendiente") {
+            div.appendChild(elemento("p", "muted", "Pendiente…"));
+        } else if (s.estado === "en_curso") {
+            div.appendChild(elemento("p", "muted", "Redactando…"));
+        } else if (s.estado === "omitida") {
+            div.appendChild(elemento("p", "muted", s.motivo));
+        } else if (s.estado === "error") {
+            div.appendChild(elemento("p", "muted", "No se ha podido redactar: " + s.error + "."));
+        } else {
+            if (s.resumen) {
+                div.appendChild(elemento("p", null, s.resumen));
+            }
+            (s.items || []).forEach(function (i) {
+                div.appendChild(item(i));
+            });
+            if (s.descartados > 0) {
+                div.appendChild(elemento("p", "muted", "Se han descartado " + s.descartados
+                    + " texto(s) de la IA que no cuadraban con los hechos."));
+            }
+        }
+        return div;
+    }
+
+    // Vuelve a pintar las secciones con lo que lleve redactado la tarea.
+    function pintar(resultado) {
+        const secciones = (resultado && resultado.secciones) || [];
+        contenedor.replaceChildren.apply(contenedor, secciones.map(seccion));
+    }
+
+    // Termina el temporizador y muestra el mensaje final.
     function terminar(mensaje) {
         clearInterval(temporizador);
         estado.textContent = mensaje;
     }
 
-    // Muestra el estado de la tarea de IA: pendiente, en curso, hecha o error; si no responde, se mantiene lo último que se ha mostrado.
+    // Muestra el estado de la tarea de IA: pendiente, en curso, hecha o error.
     function mostrar(t) {
         const tiempo = minutos((Date.now() - inicio) / 1000);
+        pintar(t.resultado);
         if (t.estado === "pendiente") {
             estado.textContent = (t.posicion > 0 ? "En cola: " + t.posicion + " tarea(s) por delante" : "En cola")
                 + " · " + tiempo;
@@ -40,10 +115,8 @@
                 + " (la primera vez tarda más: carga el modelo en la GPU)";
         } else if (t.estado === "hecha") {
             const r = t.resultado || {};
-            texto.textContent = r.resumen || "";
-            texto.hidden = false;
             fuente.textContent = "Generado por IA (" + r.modelo + (r.procesador ? ", " + r.procesador : "")
-                + ") en " + String(t.segundos).replace(".", ",") + " s · Texto no verificado: puede equivocarse.";
+                + ") en " + String(t.segundos).replace(".", ",") + " s · Texto generado por IA: puede equivocarse.";
             fuente.hidden = false;
             terminar("");
             estado.hidden = true;
@@ -52,13 +125,12 @@
         }
     }
 
-    // Pregunta a la WebApp cómo va la tarea de IA y muestra el estado; si no responde, se mantiene lo último que se ha mostrado.
+    // Pregunta a la WebApp cómo va la tarea de IA; si no responde, se mantiene lo último que se ha mostrado.
     async function actualizar() {
         if (Date.now() - inicio > LIMITE) {
             terminar("La IA no ha respondido a tiempo.");
             return;
         }
-        // La API puede tardar en responder; si no responde, se mantiene lo último que se ha mostrado.
         try {
             const r = await fetch(panel.dataset.tareaIa, {headers: {"Accept": "application/json"}});
             if (r.status === 200) {

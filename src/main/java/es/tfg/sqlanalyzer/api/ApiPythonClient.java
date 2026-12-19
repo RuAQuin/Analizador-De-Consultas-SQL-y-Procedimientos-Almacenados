@@ -101,22 +101,17 @@ public class ApiPythonClient {
     // Módulo 2: análisis de una consulta o procedimiento sobre la BBDD objetivo «bbdd» (null: solo análisis estático).
     // «estatico»: hacer el análisis estático con pglast. «formatear»: devolver también el SQL formateado con pglast.
     // «analyze» (parte 6): permitir EXPLAIN ANALYZE, que ejecuta la consulta (y la deshace); false: plan estimado.
+    // «ia» (parte 7.3): que la IA local (Ollama) redacte el análisis en segundo plano (tareaIa en la respuesta).
     public AnalisisConsulta analizarConsulta(String sql, String tipo, String bbdd, boolean estatico, boolean formatear,
-                                             boolean analyze) {
+                                             boolean analyze, boolean ia) {
         // Crea un mapa con los parámetros de la consulta y lo envía a la API Python para obtener el análisis de la consulta.
         Map<String, Object> cuerpo = new HashMap<>(Map.of("sql", sql, "tipo", tipo, "estatico", estatico,
-                "formatear", formatear, "analyze", analyze));
+                "formatear", formatear, "analyze", analyze, "ia", ia));
         cuerpo.put("bbdd", bbdd); // Map.of no admite null.
         return post("/analisis", cuerpo, AnalisisConsulta.class);
     }
 
-    // Parte 7.2: encola en la API una tarea de IA (Ollama) sobre el SQL y devuelve su id al momento (no espera al
-    // modelo). Si Ollama no está disponible, la tarea vuelve con estado "error" y el motivo (sin id).
-    public TareaIa crearTareaIa(String tipo, String sql) {
-        return post("/ia/tareas", Map.of("tipo", tipo, "sql", sql), TareaIa.class);
-    }
-
-    // Parte 7.2: cómo va la tarea de IA «id». Null si no existe o ha caducado.
+    // Partes 7.2 y 7.3: cómo va la tarea de IA «id» y lo que lleva redactado. Null si no existe o ha caducado.
     public TareaIa tareaIa(String id) {
         try {
             return rest.get().uri("/ia/tareas/{id}", id).exchange((peticion, respuesta) ->

@@ -1,5 +1,7 @@
 package es.tfg.sqlanalyzer.api;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.io.Serializable;
 import java.util.List;
 
@@ -42,7 +44,9 @@ public record AnalisisConsulta(boolean valido,
                                // Plan de ejecución (partes 5 y 6); null si no se ha hecho EXPLAIN.
                                PlanEjecucion plan,
                                // Parte 7.1. Recomendaciones del motor de reglas, de más grave a menos.
-                               List<Recomendacion> recomendaciones) implements Serializable {
+                               List<Recomendacion> recomendaciones,
+                               // Parte 7.3. Tarea de IA que redacta el análisis; null si no se ha pedido.
+                               @JsonProperty("tarea_ia") TareaIa tareaIa) implements Serializable {
 
     /** Sin la parte 5 (sin parámetros ni plan): la respuesta de las partes 1 a 4. */
     public AnalisisConsulta(boolean valido, List<ErrorDdl> errores, String tipo, String bbdd, String version,
@@ -60,6 +64,16 @@ public record AnalisisConsulta(boolean valido,
                             String motivo, List<Integer> parametros, PlanEjecucion plan) {
         this(valido, errores, tipo, bbdd, version, marca, sentencia, formateado, avisos, fingerprint, tablas, hallazgos,
                 categoria, explain, motivo, parametros, plan, List.of());
+    }
+
+    /** Sin la parte 7.3 (sin tarea de IA): la respuesta de las partes 1 a 7.1. */
+    public AnalisisConsulta(boolean valido, List<ErrorDdl> errores, String tipo, String bbdd, String version,
+                            String marca, String sentencia, String formateado, List<String> avisos, String fingerprint,
+                            List<String> tablas, List<Hallazgo> hallazgos, String categoria, boolean explain,
+                            String motivo, List<Integer> parametros, PlanEjecucion plan,
+                            List<Recomendacion> recomendaciones) {
+        this(valido, errores, tipo, bbdd, version, marca, sentencia, formateado, avisos, fingerprint, tablas, hallazgos,
+                categoria, explain, motivo, parametros, plan, recomendaciones, null);
     }
 
     /** Parte 7.1: nodos del plan que tienen alguna recomendación (para marcarlos en la tabla del plan). */

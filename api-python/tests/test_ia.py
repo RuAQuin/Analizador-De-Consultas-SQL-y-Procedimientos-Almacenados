@@ -1,4 +1,5 @@
-"""Parte 7.2: Ollama en el proyecto (cliente, cola de tareas y endpoints /ia).
+"""Parte 7.2: Ollama en el proyecto (cliente, cola de tareas y endpoints /ia). La redacción (7.3), en
+test_ia_redaccion.py.
 
 Casi todos los tests usan un Ollama falso (httpx.MockTransport): no hace falta Ollama ni GPU. Los últimos usan el
 Ollama de verdad (docker compose up -d ollama ollama-modelo) y se saltan si no está arrancado o no tiene el modelo.
@@ -13,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from sqlanalyzer_api.app import app, cola, ollama
-from sqlanalyzer_api.ia import ClienteOllama, ColaTareas, IaNoDisponible, resumir
+from sqlanalyzer_api.ia import ClienteOllama, ColaTareas, IaNoDisponible, RespuestaInvalida
 from sqlanalyzer_api.ia.ollama import _procesador
 
 MODELO = "qwen2.5-coder:3b"
@@ -109,15 +110,17 @@ def test_generar_pide_json_con_esquema_y_temperatura_cero():
     assert r == {"resumen": "Lista los clientes"}
     p = peticiones[0]
     assert (p["model"], p["stream"], p["format"], p["options"]["temperature"]) == (MODELO, False, ESQUEMA, 0)
+    assert p["options"]["num_ctx"] == 8192
 
 
 def test_generar_json_invalido():
-    with pytest.raises(IaNoDisponible, match="JSON válido"):
+    # RespuestaInvalida: Ollama responde, pero el modelo ha escrito algo que no sirve (se sigue con lo demás).
+    with pytest.raises(RespuestaInvalida, match="JSON válido"):
         falso("esto no es JSON").generar([], ESQUEMA)
 
 
 def test_generar_faltan_campos():
-    with pytest.raises(IaNoDisponible, match="faltan campos: resumen"):
+    with pytest.raises(RespuestaInvalida, match="faltan campos: resumen"):
         falso('{"otro": 1}').generar([], ESQUEMA)
 
 
@@ -131,27 +134,12 @@ def test_generar_sin_ollama():
         sin_ollama().generar([], ESQUEMA)
 
 
-# --- Tarea de prueba: resumen ---
-
-def test_resumir_devuelve_el_resumen_el_modelo_y_el_procesador():
-    peticiones = []
-    r = resumir(falso('{"resumen": " Cuenta los pedidos. "}', peticiones=peticiones), "select count(*) from pedidos")
-    assert r == {"resumen": "Cuenta los pedidos.", "modelo": MODELO, "procesador": "GPU"}
-    assert "select count(*) from pedidos" in peticiones[0]["messages"][1]["content"]
-    assert "español" in peticiones[0]["messages"][0]["content"]
-
-
-def test_resumir_vacio_es_error():
-    with pytest.raises(IaNoDisponible, match="vacío"):
-        resumir(falso('{"resumen": "  "}'), "select 1")
-
-
 # --- Cola de tareas ---
 
 def test_tarea_pendiente_en_curso_y_hecha():
     tareas = ColaTareas()
     puede = threading.Event()
-    t = tareas.crear("resumen", lambda: (puede.wait(5), {"resumen": "x"})[1])
+    t = tareas.crear("resumen", lambda avance: (puede.wait(5), {"resumen": "x"})[1])
     time.sleep(0.05)
     assert tareas.consultar(t.id).estado == "en_curso"
     puede.set()
@@ -162,9 +150,9 @@ def test_tarea_pendiente_en_curso_y_hecha():
 def test_un_solo_worker_las_demas_esperan_en_orden():
     tareas = ColaTareas()
     puede = threading.Event()
-    primera = tareas.crear("resumen", lambda: (puede.wait(5), {})[1])
-    segunda = tareas.crear("resumen", lambda: {})
-    tercera = tareas.crear("resumen", lambda: {})
+    primera = tareas.crear("resumen", lambda avance: (puede.wait(5), {})[1])
+    segunda = tareas.crear("resumen", lambda avance: {})
+    tercera = tareas.crear("resumen", lambda avance: {})
     time.sleep(0.05)
     assert tareas.consultar(primera.id).estado == "en_curso"
     assert (tareas.consultar(segunda.id).estado, tareas.consultar(segunda.id).posicion) == ("pendiente", 0)
@@ -175,7 +163,7 @@ def test_un_solo_worker_las_demas_esperan_en_orden():
 
 def test_error_de_ollama_en_la_tarea():
     tareas = ColaTareas()
-    def falla():
+    def falla(avance):
         raise IaNoDisponible("Ollama ha tardado más de 120 s en responder")
     t = esperar(tareas, tareas.crear("resumen", falla).id)
     assert (t.estado, t.error, t.resultado) == ("error", "Ollama ha tardado más de 120 s en responder", None)
@@ -183,24 +171,24 @@ def test_error_de_ollama_en_la_tarea():
 
 def test_error_inesperado_no_deja_la_tarea_en_curso():
     tareas = ColaTareas()
-    t = esperar(tareas, tareas.crear("resumen", lambda: 1 / 0).id)
+    t = esperar(tareas, tareas.crear("resumen", lambda avance: 1 / 0).id)
     assert t.estado == "error" and "inesperado" in t.error
 
 
 def test_cola_llena():
     tareas = ColaTareas(max_en_cola=1)
     puede = threading.Event()
-    tareas.crear("resumen", lambda: (puede.wait(5), {})[1])
+    tareas.crear("resumen", lambda avance: (puede.wait(5), {})[1])
     time.sleep(0.05) # La primera ya está en curso: no cuenta en la cola.
-    tareas.crear("resumen", lambda: {})
-    llena = tareas.crear("resumen", lambda: {})
+    tareas.crear("resumen", lambda avance: {})
+    llena = tareas.crear("resumen", lambda avance: {})
     assert llena.estado == "error" and "demasiadas" in llena.error
     puede.set()
 
 
 def test_las_tareas_terminadas_caducan():
     tareas = ColaTareas(caducidad=0.05)
-    t = esperar(tareas, tareas.crear("resumen", lambda: {}).id)
+    t = esperar(tareas, tareas.crear("resumen", lambda avance: {}).id)
     time.sleep(0.1)
     assert tareas.consultar(t.id) is None
 
@@ -233,32 +221,24 @@ def test_get_estado_sin_ollama_responde_200():
     assert r.status_code == 200 and r.json()["disponible"] is False
 
 
-def test_crear_y_consultar_tarea():
+def test_consultar_tarea():
     tareas = ColaTareas()
-    con(falso('{"resumen": "Lista los clientes de Madrid"}'), tareas)
-    creada = cliente.post("/ia/tareas", json={"tipo": "resumen", "sql": "select * from clientes"}).json()
-    assert creada["id"] and creada["estado"] in ("pendiente", "en_curso", "hecha")
-    esperar(tareas, creada["id"])
-    r = cliente.get(f"/ia/tareas/{creada['id']}").json()
-    assert r["estado"] == "hecha" and r["error"] is None
-    assert r["resultado"] == {"resumen": "Lista los clientes de Madrid", "modelo": MODELO, "procesador": "GPU"}
+    con(falso(), tareas)
+    t = tareas.crear("analisis", lambda avance: {"secciones": []})
+    esperar(tareas, t.id)
+    r = cliente.get(f"/ia/tareas/{t.id}").json()
+    assert (r["id"], r["tipo"], r["estado"], r["resultado"]) == (t.id, "analisis", "hecha", {"secciones": []})
 
 
-def test_crear_tarea_sin_ollama_no_la_encola():
-    tareas = ColaTareas()
-    con(sin_ollama(), tareas)
-    r = cliente.post("/ia/tareas", json={"sql": "select 1"}).json()
-    assert (r["id"], r["estado"]) == (None, "error") and "no se puede conectar" in r["error"]
+def test_ya_no_se_crean_tareas_con_post():
+    # 7.3: las tareas solo las crea POST /analisis, con los hechos del análisis (nadie puede pasar otros).
+    con(falso())
+    assert cliente.post("/ia/tareas", json={"sql": "select 1"}).status_code == 404
 
 
 def test_tarea_que_no_existe():
     con(falso())
     assert cliente.get("/ia/tareas/no-existe").status_code == 404
-
-
-def test_tipo_de_tarea_desconocido():
-    con(falso())
-    assert cliente.post("/ia/tareas", json={"tipo": "borrar", "sql": "select 1"}).status_code == 422
 
 
 # --- Con el Ollama de verdad (se salta si no está arrancado o no tiene el modelo) ---
@@ -271,6 +251,6 @@ def real():
     return c
 
 
-def test_ollama_real_resume_una_consulta():
-    r = resumir(real(), "SELECT nombre FROM clientes WHERE ciudad = 'Burgos' ORDER BY nombre")
-    assert r["resumen"] and r["modelo"] and r["procesador"]
+def test_ollama_real_responde_json_con_el_esquema():
+    r = real().generar([{"role": "user", "content": "Resume en una frase: SELECT nombre FROM clientes"}], ESQUEMA)
+    assert r["resumen"]

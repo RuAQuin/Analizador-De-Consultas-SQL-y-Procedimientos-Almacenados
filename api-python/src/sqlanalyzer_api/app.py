@@ -21,7 +21,7 @@ from .plano_datos import (FICHERO_DUMP, Conexion, analizar_bbdd, analizar_depend
 from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar, marca_error, parametros,
                               parsear, plan_generico, plan_real, recomendar, revisar_destino)
 from .plano_datos.ddl import linea_columna
-from .ia import ClienteOllama, ColaTareas, Tarea, resumir
+from .ia import ClienteOllama, ColaTareas, Hechos, Tarea, redactar
 
 app = FastAPI(title="SQL Analyzer API", version="0.1.0")
 
@@ -485,6 +485,8 @@ class PeticionConsulta(BaseModel):
     estatico: bool = True
     # Parte 6: permitir EXPLAIN ANALYZE (ejecuta la consulta y la deshace). False: solo el plan estimado.
     analyze: bool = True
+    # Parte 7.3: que la IA local (Ollama) redacte el análisis en segundo plano (tarea_ia en la respuesta).
+    ia: bool = False
 
 
 # Mala práctica estructural detectada por el análisis estático (parte 3).
@@ -568,6 +570,51 @@ class RecomendacionDto(BaseModel):
     relacionados: list[str] = []
 
 
+# --- Partes 7.2 y 7.3: IA local (Ollama) ---
+
+# Cola de tareas de IA de la API (un worker: la GPU no genera dos respuestas a la vez).
+_COLA = ColaTareas()
+
+
+def ollama() -> ClienteOllama:
+    """Cliente de Ollama (los tests lo sustituyen por uno con un Ollama falso)."""
+    return ClienteOllama.desde_entorno()
+
+
+def cola() -> ColaTareas:
+    """Cola de tareas de IA (los tests la sustituyen)."""
+    return _COLA
+
+
+# ¿Se puede usar la IA?
+class EstadoIaDto(BaseModel):
+    disponible: bool
+    modelo: str
+    # Si el modelo está descargado en Ollama.
+    descargado: bool = False
+    # Dónde está cargado el modelo: GPU, CPU o repartido. None si no está cargado (se carga en la primera tarea).
+    procesador: str | None = None
+    error: str | None = None
+
+
+# Tarea de IA y cómo va.
+class TareaIaDto(BaseModel):
+    # None si no se ha llegado a crear (Ollama no disponible).
+    id: str | None = None
+    # 7.3: «analisis» (redacción del análisis).
+    tipo: str
+    # pendiente, en_curso, hecha o error.
+    estado: str
+    # Tareas por delante en la cola (solo si está pendiente).
+    posicion: int | None = None
+    # Lo que lleva generado (también mientras está en curso). En «analisis»: modelo, procesador y las secciones
+    # (legibilidad, plan, recomendaciones y opinión), cada una con su estado, su fuente y sus textos.
+    resultado: dict | None = None
+    error: str | None = None
+    # Desde que se creó.
+    segundos: float = 0
+
+
 # Resultado del análisis.
 class RespuestaConsulta(BaseModel):
     valido: bool
@@ -602,10 +649,14 @@ class RespuestaConsulta(BaseModel):
     plan: PlanDto | None = None
     # Parte 7.1. Recomendaciones del motor de reglas, de más grave a menos.
     recomendaciones: list[RecomendacionDto] = []
+    # Parte 7.3. Tarea de IA que redacta el análisis (se consulta en GET /ia/tareas/{id}). None si no se ha pedido.
+    tarea_ia: TareaIaDto | None = None
 
 
 @app.post("/analisis", response_model=RespuestaConsulta)
-def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexion)) -> RespuestaConsulta:
+def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexion),
+                      cliente_ia: ClienteOllama = Depends(ollama),
+                      tareas: ColaTareas = Depends(cola)) -> RespuestaConsulta:
     """Módulo 2. Parte 2: ¿parsea con pglast? Si no, error de sintaxis (y no se conecta con la BBDD); si sí, el
     SQL formateado. Parte 3: análisis estático (fingerprint, tablas y malas prácticas), sin tocar la BBDD.
     Parte 1: comprueba la BBDD objetivo (registrada en el módulo 1 y existente). Parte 4: ¿SELECT o DML? Si lo es
@@ -614,7 +665,10 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     que la ejecuta y siempre la deshace (o solo EXPLAIN si no se permite o tiene efectos que no se deshacen).
 
     Parte 7.1: el motor de reglas cruza los hallazgos estáticos con el plan y devuelve las recomendaciones (sin
-    conectarse a la BBDD ni cambiar nada: el usuario decide)."""
+    conectarse a la BBDD ni cambiar nada: el usuario decide).
+
+    Parte 7.3: si se pide (ia), crea la tarea de IA que redacta el análisis con estos hechos y devuelve su id sin
+    esperarla. Los hechos no salen de la API: nadie puede pasarle a la IA otros distintos."""
     # Parseo de la petición
     parseo = parsear(peticion.sql, peticion.formatear)
     if not parseo.valido:
@@ -644,16 +698,20 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
                              destino.bbdd, con)
     plan = _plan(peticion.sql, obtenido) if obtenido else None
     # Parte 7.1. Motor de reglas: plan + parámetros + hallazgos estáticos (si se ha pedido el análisis estático).
-    recomendaciones = [RecomendacionDto(**vars(r)) for r in recomendar(
-        obtenido, numeros, clasificacion.categoria, estatico.hallazgos if peticion.estatico else None)] \
-        if destino.valido else []
+    reglas = recomendar(obtenido, numeros, clasificacion.categoria,
+                        estatico.hallazgos if peticion.estatico else None) if destino.valido else []
+    recomendaciones = [RecomendacionDto(**vars(r)) for r in reglas]
+    # Parte 7.3. La IA redacta en segundo plano: el análisis se devuelve ya.
+    tarea_ia = _tarea_ia(Hechos(sql=peticion.sql, hallazgos=estatico.hallazgos if peticion.estatico else None,
+                                plan=obtenido, recomendaciones=reglas), cliente_ia, tareas) \
+        if peticion.ia and destino.valido else None
     # Resultado del análisis.
     return RespuestaConsulta(valido=destino.valido, errores=_errores(destino.errores), tipo=peticion.tipo,
                              bbdd=destino.bbdd, version=destino.version, sentencia=parseo.tipo,
                              formateado=parseo.formateado, avisos=avisos, fingerprint=estatico.fingerprint,
                              tablas=estatico.tablas, hallazgos=hallazgos, categoria=clasificacion.categoria,
                              explain=clasificacion.explain, motivo=clasificacion.motivo, parametros=numeros,
-                             plan=plan, recomendaciones=recomendaciones)
+                             plan=plan, recomendaciones=recomendaciones, tarea_ia=tarea_ia)
 
 
 def _plan(sql: str, p) -> PlanDto:
@@ -728,80 +786,28 @@ def _errores(errores) -> list[ErrorDdlDto]:
     return [ErrorDdlDto(mensaje=e.mensaje, linea=e.linea, columna=e.columna) for e in errores]
 
 
-# --- Parte 7.2: Ollama en el proyecto ---
-
-# Cola de tareas de IA de la API (un worker: la GPU no genera dos respuestas a la vez).
-_COLA = ColaTareas()
-
-
-def ollama() -> ClienteOllama:
-    """Cliente de Ollama (los tests lo sustituyen por uno con un Ollama falso)."""
-    return ClienteOllama.desde_entorno()
-
-
-def cola() -> ColaTareas:
-    """Cola de tareas de IA (los tests la sustituyen)."""
-    return _COLA
-
-
-# ¿Se puede usar la IA?
-class EstadoIaDto(BaseModel):
-    disponible: bool
-    modelo: str
-    # Si el modelo está descargado en Ollama.
-    descargado: bool = False
-    # Dónde está cargado el modelo: GPU, CPU o repartido. None si no está cargado (se carga en la primera tarea).
-    procesador: str | None = None
-    error: str | None = None
-
-
-# Tarea que se pide a la IA. 7.2: solo «resumen» (prueba de la integración); 7.3 y 7.4 añadirán las suyas.
-class PeticionTareaIa(BaseModel):
-    tipo: Literal["resumen"] = "resumen"
-    sql: str = Field(min_length=1, max_length=MAX_SQL)
-
-
-# Tarea de IA y cómo va.
-class TareaIaDto(BaseModel):
-    # None si no se ha llegado a crear (Ollama no disponible).
-    id: str | None = None
-    tipo: str
-    # pendiente, en_curso, hecha o error.
-    estado: str
-    # Tareas por delante en la cola (solo si está pendiente).
-    posicion: int | None = None
-    # Lo que ha generado (solo si está hecha). En «resumen»: resumen, modelo y procesador.
-    resultado: dict | None = None
-    error: str | None = None
-    # Desde que se creó.
-    segundos: float = 0
-
-
 @app.get("/ia/estado", response_model=EstadoIaDto)
 def estado_ia(cliente: ClienteOllama = Depends(ollama)) -> EstadoIaDto:
     """Parte 7.2. ¿Está Ollama arrancado y tiene el modelo? Nunca falla: si no, disponible=False y el motivo."""
     return EstadoIaDto(**vars(cliente.estado()))
 
 
-@app.post("/ia/tareas", response_model=TareaIaDto)
-def crear_tarea_ia(peticion: PeticionTareaIa, cliente: ClienteOllama = Depends(ollama),
-                   tareas: ColaTareas = Depends(cola)) -> TareaIaDto:
-    """Parte 7.2. Encola una tarea de IA y devuelve su id al momento (no espera al modelo). Si Ollama no está
-    disponible, la tarea no se crea: estado «error» con el motivo."""
-    estado = cliente.estado()
-    if not estado.disponible:
-        return TareaIaDto(tipo=peticion.tipo, estado="error", error=estado.error)
-    sql = peticion.sql
-    return _tarea(tareas.crear(peticion.tipo, lambda: resumir(cliente, sql)))
-
-
 @app.get("/ia/tareas/{id}", response_model=TareaIaDto)
 def consultar_tarea_ia(id: str, tareas: ColaTareas = Depends(cola)) -> TareaIaDto:
-    """Parte 7.2. Cómo va la tarea. 404 si no existe o ha caducado (se olvida unos minutos después de terminar)."""
+    """Partes 7.2 y 7.3. Cómo va la tarea y lo que lleva redactado. 404 si no existe o ha caducado (se olvida unos
+    minutos después de terminar). Las tareas solo se crean desde POST /analisis (con los hechos del análisis)."""
     tarea = tareas.consultar(id)
     if tarea is None:
         raise HTTPException(404, "No existe la tarea de IA (o ha caducado)")
     return _tarea(tarea)
+
+
+def _tarea_ia(hechos: Hechos, cliente: ClienteOllama, tareas: ColaTareas) -> TareaIaDto:
+    """Parte 7.3. Encola la redacción del análisis. Si Ollama no está disponible, no se crea: error con el motivo."""
+    estado = cliente.estado()
+    if not estado.disponible:
+        return TareaIaDto(tipo="analisis", estado="error", error=estado.error)
+    return _tarea(tareas.crear("analisis", lambda avance: redactar(cliente, hechos, avance)))
 
 
 def _tarea(t: Tarea) -> TareaIaDto:

@@ -60,10 +60,9 @@ uvicorn sqlanalyzer_api.app:app --reload
 | GET | `/bbdd/dumps/{fichero}` | Paso 8.1: descarga un dump |
 | POST | `/bbdd/servidor/probar` | Paso 9: prueba la conexión con el PostgreSQL de otro equipo de la red |
 | POST | `/bbdd/restaurar` | Paso 9: restaura el respaldo del paso 8 en el PostgreSQL de otro equipo |
-| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 7.1: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros, EXPLAIN ANALYZE con valores y motor de reglas) |
+| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 7.3: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros, EXPLAIN ANALYZE con valores, motor de reglas y, con `ia`, la tarea de IA que lo redacta) |
 | GET | `/ia/estado` | Parte 7.2: si Ollama está arrancado, si tiene el modelo y dónde está cargado (GPU o CPU) |
-| POST | `/ia/tareas` | Parte 7.2: encola una tarea de IA y devuelve su id al momento (no espera al modelo) |
-| GET | `/ia/tareas/{id}` | Parte 7.2: cómo va la tarea (pendiente, en curso, hecha o error) y su resultado |
+| GET | `/ia/tareas/{id}` | Partes 7.2 y 7.3: cómo va la tarea de IA (pendiente, en curso, hecha o error) y lo que lleva redactado |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -406,7 +405,7 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 | 6. Valores (`A_Const`) → `EXPLAIN (ANALYZE, BUFFERS)` | Hecho |
 | 7.1 Motor de reglas y recomendaciones | Hecho |
 | 7.2 Ollama en el proyecto | Hecho |
-| 7.3 Ollama redacta (legibilidad, planes, recomendaciones, opinión estática) | Pendiente |
+| 7.3 Ollama redacta (legibilidad, planes, recomendaciones, opiniones estática y dinámica) | Hecho |
 | 7.4 Ollama reescribe SQL (verificando el resultado) | Pendiente |
 
 `POST /analisis` recibe `{"sql": "...", "tipo": "CONSULTA" | "PROCEDIMIENTO", "bbdd": "tienda" | null,
@@ -583,28 +582,85 @@ motivo.
 - **Cliente** (`ia/ollama.py`, con httpx): `estado()` (`/api/tags` y `/api/ps`) y `generar(mensajes, esquema)`
   (`/api/chat` con `format`: la respuesta es JSON que cumple un JSON Schema, sin streaming y con temperatura 0).
   Configuración: `OLLAMA_URL`, `OLLAMA_MODELO` y `OLLAMA_TIMEOUT` (120 s por respuesta; 2 s para conectar).
-- **Tareas asíncronas** (`ia/tareas.py`): el primer worker del proyecto. `POST /ia/tareas` devuelve el id al
-  momento y un único hilo hace las tareas por orden (la GPU no genera dos respuestas a la vez); `GET
-  /ia/tareas/{id}` dice cómo va (`posicion` en la cola si espera). Se guardan en memoria, se olvidan 10 minutos
-  después de terminar y como mucho esperan 10 a la vez. Para una aplicación local no hacen falta Celery ni Redis.
-- **Tarea de prueba** (`ia/prueba.py`, tipo `resumen`): resume en una frase qué hace el SQL. Solo comprueba la
-  integración de punta a punta (WebApp → API → cola → Ollama → GPU); las tareas reales son de 7.3 y 7.4.
+- **Tareas asíncronas** (`ia/tareas.py`): el primer worker del proyecto. Una tarea devuelve su id al momento y un
+  único hilo las hace por orden (la GPU no genera dos respuestas a la vez); `GET /ia/tareas/{id}` dice cómo va
+  (`posicion` en la cola si espera) y, desde la 7.3, lo que lleva hecho (resultado parcial). Se guardan en memoria,
+  se olvidan 10 minutos después de terminar y como mucho esperan 10 a la vez. Para una aplicación local no hacen
+  falta Celery ni Redis.
 
 ```bash
 docker compose up -d ollama ollama-modelo      # arrancar Ollama y descargar el modelo (solo la primera vez)
 curl http://127.0.0.1:8000/ia/estado
 # {"disponible": true, "modelo": "qwen2.5-coder:3b", "descargado": true, "procesador": "GPU", "error": null}
-curl -X POST http://127.0.0.1:8000/ia/tareas -H "Content-Type: application/json" \
-     -d '{"tipo": "resumen", "sql": "select count(*) from pedidos where estado = 'enviado'"}'
-# {"id": "5f0c...", "tipo": "resumen", "estado": "pendiente", "posicion": null, "resultado": null, ...}
-curl http://127.0.0.1:8000/ia/tareas/5f0c...
-# {"estado": "hecha", "resultado": {"resumen": "Cuenta los pedidos enviados.", "modelo": "qwen2.5-coder:3b",
-#  "procesador": "GPU"}, "segundos": 2.4, ...}
 ```
 
 `procesador` es `GPU`, `CPU` o el reparto (`GPU 60 % / CPU 40 %`), como `ollama ps`; `null` si el modelo aún no está
 cargado (se carga con la primera tarea y se descarga tras 10 minutos sin uso). En un equipo sin GPU NVIDIA hay que
 quitar el bloque `deploy` del servicio `ollama`: funciona igual en CPU, pero más lento.
+
+**Parte 7.3, Ollama redacta el análisis** (`ia/redaccion.py`). Con `"ia": true`, `POST /analisis` crea una tarea de
+IA con los hechos del análisis y devuelve su id en `tarea_ia` sin esperarla (sin Ollama: `tarea_ia` con estado
+`error`, sin id, y el análisis entero). Los hechos no salen de la API: ya no se pueden crear tareas con
+`POST /ia/tareas`, así que nadie puede pasarle a la IA hechos distintos. Siguiendo la «Toma de decisiones» del
+esquema (cada actor decide solo sobre lo que sabe con certeza), el modelo redacta cinco secciones, una llamada cada
+una, publicadas en cuanto están:
+
+| Sección | Qué redacta | Hechos que recibe | Se omite si |
+|---------|-------------|-------------------|-------------|
+| `legibilidad` | Explica cada hallazgo (H1, H2...) | Hallazgos de pglast y el SQL | No se ha pedido el análisis estático o no hay hallazgos |
+| `plan` | Resumen del plan y sus pasos importantes (como mucho 6) | Nodos del plan (como mucho 15: los primeros, los que tienen recomendación y el más lento), modo y el nodo donde se va el tiempo (o el coste) | No hay plan |
+| `recomendaciones` | Explica cada recomendación (R1, R2...) sin cambiarla | Recomendaciones del motor de reglas, con su evidencia y su SQL | El motor de reglas no ha recomendado nada |
+| `opinion` | Malas prácticas que ve el modelo y pglast no ha señalado (como mucho 4) | El SQL y los hallazgos de pglast (para no repetirlos) | El SQL pasa de 4.000 caracteres |
+| `opinion_dinamica` | Anomalías que ve el modelo en el plan real además de lo que recomienda el motor de reglas (como mucho 3) | El SQL, los nodos del plan (con el tiempo propio de cada uno) y las recomendaciones del motor (para no repetirlas ni contradecirlas) | El plan no es de EXPLAIN ANALYZE (con estimaciones no hay datos reales que opinar) |
+
+Las tres primeras solo redactan hechos (`confirmada: true`); en las dos opiniones el modelo opina por su cuenta
+(`confirmada: false`, «No confirmada» en la WebApp). La opinión dinámica puede proponer algo distinto del motor de
+reglas, pero **nunca contradecirlo**. Lo que escribe se comprueba antes de mostrarlo, y lo que no
+cuadra se descarta (`descartados` dice cuántos textos):
+
+- solo puede citar hallazgos, recomendaciones y nodos que existan, una vez cada uno;
+- las cifras del texto deben estar en los hechos (redondeadas valen; también cuentas hasta 10). Una cifra
+  inventada descarta ese texto;
+- al explicar recomendaciones no puede escribir sentencias (`CREATE`, `ALTER`, `DROP`...) distintas del SQL
+  propuesto por el motor de reglas: reescribir SQL es de la 7.4, que lo verifica;
+- en la opinión, el fragmento señalado debe estar literalmente en el SQL (sin distinguir mayúsculas ni espacios),
+  no puede ser casi toda la consulta y no puede repetir un hallazgo de pglast (ni en el mismo sitio ni con otras
+  palabras);
+- en la opinión dinámica, el nodo y el dato en que se basa (`dato`: un dato del nodo o una línea de sus detalles,
+  como `Sort Method`) deben existir y mostrar una anomalía: más de un bucle, lecturas de disco, estimación
+  equivocada ×3 o más, un nodo que se lleve el doble de su parte del tiempo (si se repartiera por igual entre
+  los n nodos) y nunca menos del 30 % (con uno o dos nodos no es anomalía: alguno se lleva casi todo por fuerza),
+  o un detalle del plan. No vale un dato normal ni
+  el coste (es una estimación). Tampoco puede repetir el mismo dato o el mismo consejo, ni escribir SQL
+  (`VACUUM`, `REINDEX`...);
+- y no puede chocar con el motor de reglas: si habla del mismo tema que una recomendación (índice, `work_mem`,
+  estadísticas, `VACUUM`, materialización, filas de la función, trigramas) y lo niega, lo desaconseja o propone otra
+  cosa «en lugar de» ella, la contradice; si es el mismo tema en el mismo nodo o lo dice con otras palabras, la
+  repite. Las dos se descartan. El filtro es conservador: ante la duda descarta, porque una opinión perdida importa
+  menos que una que contradiga un hecho confirmado. Además, el prompt le da las recomendaciones como hechos
+  confirmados que no puede contradecir.
+
+Si una sección no cuadra o el modelo no devuelve el JSON pedido, acaba en `error` y se sigue con las demás; si Ollama
+deja de responder, las que faltan acaban en error sin volver a esperarlo. El contexto del modelo sube a 8192
+tokens (unos 300 MB más de VRAM). Resultado de la tarea (`GET /ia/tareas/{id}`):
+
+```json
+{"estado": "hecha", "segundos": 14.0, "resultado": {"modelo": "qwen2.5-coder:3b", "procesador": "GPU", "secciones": [
+  {"seccion": "opinion", "titulo": "Opinión estática de la IA", "confirmada": false, "estado": "hecha",
+   "fuente": "Opinión del modelo sobre el SQL: no la confirman ni pglast ni EXPLAIN", "motivo": null, "error": null,
+   "resumen": null, "descartados": 1, "items": [{"ref": null, "titulo": "c.email = null", "codigo": true,
+   "texto": "Comparación con NULL usando = o <>", "sugerencia": "Utiliza IS NULL o IS NOT NULL"}]},
+  {"seccion": "opinion_dinamica", "titulo": "Opinión dinámica de la IA", "confirmada": false, "estado": "hecha",
+   "fuente": "Opinión del modelo sobre el plan de EXPLAIN ANALYZE: no la confirma el motor de reglas, pero nunca lo contradice",
+   "motivo": null, "error": null, "resumen": null, "descartados": 2, "items": [{"ref": "Nodo 0", "nodo": 0,
+   "dato": "tiempo_propio_ms", "titulo": "Seq Scan en pedidos · tiempo_propio_ms: 31.065",
+   "texto": "El tiempo propio del nodo 0 es muy alto, concentrado en un solo bucle",
+   "sugerencia": "Verifica si el filtro (lower(estado) = 'enviado') está aplicando correctamente a los datos"}]}]}}
+```
+
+Un modelo de 3B redacta con algún fallo (simplifica o generaliza); las comprobaciones evitan cifras, referencias y
+fragmentos inventados, pero no que una frase sea imprecisa: por eso la WebApp indica de dónde sale cada sección y
+que el texto lo ha generado una IA.
 
 **Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
 no se conecta al servidor. Con `bbdd`, la API comprueba que:
@@ -626,6 +682,7 @@ pytest
 Los tests de `test_creacion.py` que necesitan PostgreSQL se saltan si no está arrancado
 (`docker compose up -d`); crean BBDD `test_...` y las borran al terminar.
 
-Los de `test_ia.py` (parte 7.2) usan un Ollama falso (`httpx.MockTransport`): no necesitan Ollama ni GPU. El último
-usa el Ollama de verdad (`OLLAMA_URL`, por defecto `http://127.0.0.1:11434`) y se salta si no está arrancado o no
-tiene el modelo.
+Los de `test_ia.py` (parte 7.2) y `test_ia_redaccion.py` (parte 7.3) usan un Ollama falso
+(`httpx.MockTransport`, que en la 7.3 responde según la sección pedida): no necesitan Ollama ni GPU. Los últimos de
+cada fichero usan el Ollama de verdad (`OLLAMA_URL`, por defecto `http://127.0.0.1:11434`) y se saltan si no está
+arrancado o no tiene el modelo.

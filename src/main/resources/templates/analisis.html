@@ -226,7 +226,7 @@
             </article>
         </section>
 
-        <!-- Parte 7.2: IA local (Ollama). La tarea se hace en segundo plano en la API: el análisis de arriba se
+        <!-- Partes 7.2 y 7.3: IA local (Ollama). La API redacta el análisis en segundo plano: lo de arriba se
              muestra sin esperarla e ia.js pregunta cómo va hasta que termina. -->
         <section class="panel panel-ancho" id="ia" th:if="${resultado != null and resultado.valido}">
             <h2 class="panel-title">Análisis con IA (Ollama)</h2>
@@ -237,9 +237,12 @@
                 IA no disponible: Ollama no responde. El resto del análisis no depende de ella.</div>
             <div th:if="${form.redactarIa and tareaIa != null and !tareaIa.terminada()}"
                  th:attr="data-tarea-ia=@{/analisis/ia/{id}(id=${tareaIa.id})}">
-                <p class="panel-subtitle">Resumen de la consulta <span class="muted">(prueba de la conexión con Ollama)</span></p>
+                <!-- Parte 7.3: ia.js pinta aquí las secciones (legibilidad, plan, recomendaciones y opiniones) según llegan. -->
+                <p class="muted">La IA redacta los hechos que ya han obtenido pglast, EXPLAIN y el motor de reglas;
+                    la opinión estática es suya y no está confirmada. La opinión dinámica (solo con EXPLAIN ANALYZE)
+                    tampoco, pero nunca contradice al motor de reglas. Lo que no cuadra con los hechos se descarta.</p>
                 <p class="muted ia-estado">Esperando a Ollama…</p>
-                <p class="ia-texto" hidden></p>
+                <div class="ia-secciones"></div>
                 <p class="muted ia-fuente" hidden></p>
             </div>
         </section>

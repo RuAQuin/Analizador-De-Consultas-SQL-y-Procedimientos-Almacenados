@@ -4,6 +4,9 @@ El esquema funcional prevé workers asíncronos para las tareas largas. Una resp
 un minuto, así que no se espera en la petición del análisis: se crea una tarea (POST /ia/tareas devuelve su id al
 momento), la hace un hilo aparte y la WebApp pregunta cómo va (GET /ia/tareas/{id}) hasta que termina.
 
+Parte 7.3: el trabajo recibe la función «avance» para publicar un resultado parcial mientras sigue en curso (cada
+sección redactada se ve en la WebApp sin esperar a las demás).
+
 Un solo hilo: la GPU (4 GB) no puede generar dos respuestas a la vez; las demás esperan en la cola por orden.
 Las tareas se guardan en memoria (la API no persiste los análisis) y se olvidan CADUCIDAD segundos después de
 terminar. Para una aplicación local no hacen falta colas externas (Celery, Redis...).
@@ -11,12 +14,17 @@ terminar. Para una aplicación local no hacen falta colas externas (Celery, Redi
 
 from __future__ import annotations
 
+import copy
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor # Para generar hilos.
 from dataclasses import dataclass, field
 from typing import Any, Callable
+
+# Un trabajo recibe «avance» (publica un resultado parcial) y devuelve el resultado final.
+Avance = Callable[[dict[str, Any]], None]
+Trabajo = Callable[[Avance], dict[str, Any]]
 
 from .ollama import IaNoDisponible
 
@@ -40,7 +48,7 @@ class Tarea:
     tipo: str
     # pendiente → en_curso → hecha o error.
     estado: str = PENDIENTE
-    # Diccionario que devuelve el trabajo si sale bien.
+    # Diccionario que devuelve el trabajo si sale bien (parte 7.3: también el parcial mientras está en curso).
     resultado: dict[str, Any] | None = None
     # Mensaje de error si sale mal.
     error: str | None = None
@@ -60,7 +68,7 @@ class Tarea:
 
 
 class ColaTareas:
-    """Cola de tareas de IA con un worker. Cada tarea es una función sin argumentos que devuelve un dict."""
+    """Cola de tareas de IA con un worker. Cada tarea es una función que recibe «avance» y devuelve un dict."""
 
     def __init__(self, hilos: int = 1, caducidad: float = CADUCIDAD, max_en_cola: int = MAX_EN_COLA):
         self._ejecutor = ThreadPoolExecutor(max_workers=hilos, thread_name_prefix="ia") # Hilo de la IA (solo 1).
@@ -70,7 +78,7 @@ class ColaTareas:
         self._caducidad = caducidad # Límite configurable.
         self._max = max_en_cola # Límite configurable.
 
-    def crear(self, tipo: str, trabajo: Callable[[], dict[str, Any]]) -> Tarea:
+    def crear(self, tipo: str, trabajo: Trabajo) -> Tarea:
         """Encola el trabajo y devuelve la tarea (pendiente) al momento. Si la cola está llena, la tarea nace con
         error (no se encola)."""
         # Creación de la Tarea con un ID nuevo.
@@ -101,7 +109,7 @@ class ColaTareas:
                 tarea.posicion = self._orden.index(id) if id in self._orden else 0
             return tarea # Devuelve la tarea, o None si no existe o ya caducó (se traducirá a un 404).
 
-    def _ejecutar(self, tarea: Tarea, trabajo: Callable[[], dict[str, Any]]) -> None:
+    def _ejecutar(self, tarea: Tarea, trabajo: Trabajo) -> None:
         """Lo que ejecuta el hilo Worker para cada tarea."""
         # Con el cerrojo.
         with self._cerrojo:
@@ -109,9 +117,14 @@ class ColaTareas:
             if tarea.id in self._orden:
                 self._orden.remove(tarea.id)
             tarea.estado, tarea.posicion, tarea.empezada = EN_CURSO, None, time.monotonic()
-        # Sin el cerrojo, ejecuta trabajo().
+        def avance(parcial: dict[str, Any]) -> None:
+            """Publica el resultado parcial (una copia: el trabajo lo sigue cambiando mientras la API lo lee)."""
+            with self._cerrojo:
+                tarea.resultado = copy.deepcopy(parcial)
+
+        # Sin el cerrojo, ejecuta trabajo(avance).
         try:
-            resultado, error = trabajo(), None
+            resultado, error = trabajo(avance), None
         # Error de IaNoDisponible (previsto)
         except IaNoDisponible as e:
             resultado, error = None, str(e)
@@ -119,7 +132,8 @@ class ColaTareas:
             resultado, error = None, f"Error inesperado en la tarea de IA: {e}"
         # Con el cerrojo cogido de nuevo:
         with self._cerrojo:
-            tarea.resultado, tarea.error = resultado, error # Se guarda el resultado y el error.
+            # Se guarda el resultado y el error (si falla, se conserva el último parcial publicado).
+            tarea.resultado, tarea.error = resultado if resultado is not None else tarea.resultado, error
             tarea.estado = ERROR if error else HECHA # Estado en ERROR o HECHA según el resultado.
             tarea.terminada = time.monotonic() # Tiempo en el que ha terminado.
 

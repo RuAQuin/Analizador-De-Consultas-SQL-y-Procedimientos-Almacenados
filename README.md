@@ -6,7 +6,7 @@ Burgos). Tiene tres módulos:
 | Módulo | Qué hace | Estado |
 |--------|----------|--------|
 | 1. Generación de BBDD | A partir de un DDL y del número de filas de cada tabla, crea la BBDD en PostgreSQL, la llena de datos, la analiza (ANALYZE), la exporta con `pg_dump` y la registra como BBDD objetivo. Opcionalmente, la restaura en el PostgreSQL de otro equipo | Hecho |
-| 2. Análisis de consultas | Análisis estático con pglast, EXPLAIN, formato SQL y recomendaciones | En curso: partes 1 (SQL y BBDD objetivo), 2 (error de sintaxis y SQL formateado), 3 (análisis estático), 4 (¿SELECT o DML?), 5 (parámetros → plan genérico), 6 (valores → EXPLAIN ANALYZE), 7.1 (motor de reglas y recomendaciones) y 7.2 (Ollama en el proyecto) |
+| 2. Análisis de consultas | Análisis estático con pglast, EXPLAIN, formato SQL y recomendaciones | En curso: partes 1 (SQL y BBDD objetivo), 2 (error de sintaxis y SQL formateado), 3 (análisis estático), 4 (¿SELECT o DML?), 5 (parámetros → plan genérico), 6 (valores → EXPLAIN ANALYZE), 7.1 (motor de reglas y recomendaciones), 7.2 (Ollama en el proyecto) y 7.3 (Ollama redacta el análisis) |
 | 3. Logs JPA/Hibernate | Cargar un `.txt` de logs, extraer las consultas y analizarlas | Pendiente (solo la subida del fichero) |
 
 ## Arquitectura
@@ -32,8 +32,8 @@ La API (endpoints, pasos del módulo 1 y sus tests) se documenta en [`api-python
 
 ## Arrancar
 
-Requisitos: Docker Desktop, Java 21 y Maven. Para la IA local (opcional), unos 6 GB de disco (imagen de Ollama y
-modelo) y, para que vaya rápida, una GPU NVIDIA (con 4 GB de VRAM basta).
+Requisitos: Docker Desktop, Java 21 y Maven. Para la IA local (opcional), unos 12 GB de disco (imagen de Ollama,
+~9,4 GB, y modelo, ~2 GB) y, para que vaya rápida, una GPU NVIDIA (con 4 GB de VRAM basta).
 
 1. **API, PostgreSQL y Ollama** (desde esta carpeta; la primera vez se descarga el modelo de IA, ~2 GB):
    ```bash
@@ -127,7 +127,7 @@ src/main/resources
 ├── application.properties
 ├── static/css/app.css
 ├── static/js/carga.js   reloj de la carga de datos (paso 6)
-├── static/js/ia.js      panel «Análisis con IA»: pregunta cómo va la tarea de Ollama (módulo 2, parte 7.2)
+├── static/js/ia.js      panel «Análisis con IA»: pregunta cómo va la tarea de Ollama y pinta sus secciones (7.2 y 7.3)
 └── templates/           login, registro, dashboard, bbdd, analisis, logs, usuarios, usuario-form,
                          acceso-denegado, error, fragments/layout
 ```

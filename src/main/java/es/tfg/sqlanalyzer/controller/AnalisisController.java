@@ -36,7 +36,7 @@ import java.util.Set;
 // Controlador para el análisis de consultas SQL y procedimientos almacenados.
 public class AnalisisController {
 
-    // Parte 7.2: ids de las tareas de IA que ha creado este usuario (en su sesión): solo puede consultar las suyas.
+    // Partes 7.2 y 7.3: ids de las tareas de IA que ha creado este usuario (en su sesión): solo puede consultar las suyas.
     static final String SESION_TAREAS_IA = "tareasIa";
     private static final int MAX_TAREAS_IA = 20;
 
@@ -94,12 +94,14 @@ public class AnalisisController {
         try {
             // Llama a la API para analizar la consulta o procedimiento SQL con la BBDD objetivo elegida.
             AnalisisConsulta analisis = api.analizarConsulta(form.getSql(), form.getTipo().name(), bbdd,
-                    form.isAnalisisEstatico(), form.isFormatear(), form.isPermitirAnalyze());
+                    form.isAnalisisEstatico(), form.isFormatear(), form.isPermitirAnalyze(), form.isRedactarIa());
             model.addAttribute("resultado", analisis);
             model.addAttribute("erroresAnalisis", analisis.errores().stream().map(ErrorDdl::descripcion).toList());
-            // Parte 7.2: si se ha pedido y el SQL es válido, tarea de IA en segundo plano (no se espera a Ollama).
-            if (form.isRedactarIa() && analisis.valido()) {
-                model.addAttribute("tareaIa", crearTareaIa(form.getSql(), sesion));
+            // Parte 7.3: si se ha pedido y el SQL es válido, la API ya ha creado la tarea de IA que redacta el análisis
+            // (no se espera a Ollama). Se guarda su id en la sesión: el usuario solo puede consultar las suyas.
+            if (analisis.tareaIa() != null) {
+                recordarTareaIa(analisis.tareaIa(), sesion);
+                model.addAttribute("tareaIa", analisis.tareaIa());
             }
         } catch (ApiNoDisponibleException e) {
             model.addAttribute("error", e.getMessage());
@@ -126,25 +128,17 @@ public class AnalisisController {
         }
     }
 
-    // Parte 7.2: pide a la API la tarea de IA (7.2: resumen del SQL, prueba de la integración con Ollama) y guarda su
-    // id en la sesión. Si la API no responde, la tarea vuelve con el error: el análisis se muestra igual.
-    private TareaIa crearTareaIa(String sql, HttpSession sesion) {
-        try {
-            // Llama a la API para crear la tarea de IA «resumen» del SQL. Devuelve null si la API no tiene IA disponible.
-            TareaIa tarea = api.crearTareaIa("resumen", sql);
-            // Si la API devuelve una tarea, guarda su id en la sesión para que el usuario pueda consultarla después.
-            if (tarea != null && tarea.id() != null) {
-                Set<String> ids = tareasIa(sesion);
-                ids.add(tarea.id());
-                // Las tareas caducan en la API a los pocos minutos: basta con recordar las últimas.
-                if (ids.size() > MAX_TAREAS_IA) {
-                    ids.remove(ids.iterator().next());
-                }
-            }
-            return tarea;
-        // Si la API no responde, devuelve una tarea con el error para que se muestre en el análisis.
-        } catch (ApiNoDisponibleException e) {
-            return new TareaIa(null, "resumen", "error", null, null, e.getMessage(), 0);
+    // Partes 7.2 y 7.3: guarda el id de la tarea de IA en la sesión para que el usuario pueda consultarla después
+    // (sin id: Ollama no estaba disponible y la tarea no se ha creado).
+    private static void recordarTareaIa(TareaIa tarea, HttpSession sesion) {
+        if (tarea.id() == null) {
+            return;
+        }
+        Set<String> ids = tareasIa(sesion);
+        ids.add(tarea.id());
+        // Las tareas caducan en la API a los pocos minutos: basta con recordar las últimas.
+        if (ids.size() > MAX_TAREAS_IA) {
+            ids.remove(ids.iterator().next());
         }
     }
 

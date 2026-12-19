@@ -28,10 +28,18 @@ TIMEOUT = 120.0
 TIMEOUT_CONEXION = 2.0
 # Cuánto tiempo sigue el modelo cargado en la GPU tras la última petición (las siguientes no esperan a cargarlo).
 MANTENER = "10m"
+# Parte 7.3: tokens de contexto (instrucciones + hechos + respuesta). Los 4096 por defecto se quedan cortos con un plan
+# grande; 8192 ocupa unos 300 MB más de VRAM (el modelo sigue cabiendo entero en 4 GB).
+CONTEXTO = 8192
 
 
 class IaNoDisponible(Exception):
     """Ollama no está arrancado, no tiene el modelo, tarda demasiado o devuelve algo que no se entiende."""
+
+
+class RespuestaInvalida(IaNoDisponible):
+    """Parte 7.3. Ollama sí responde, pero lo que ha escrito el modelo no sirve (no es el JSON pedido o no cuadra con
+    los hechos). A diferencia de IaNoDisponible, tiene sentido seguir con las demás secciones."""
 
 
 # "Foto" del estado de la IA.
@@ -126,7 +134,7 @@ class ClienteOllama:
         # Cuerpo de la petición:
         # Nota: con "stream": False --> La respuesta llega entera, no por trozos.
         cuerpo = {"model": self.modelo, "messages": mensajes, "stream": False, "format": esquema, 
-                  "options": {"temperature": 0}, "keep_alive": MANTENER}
+                  "options": {"temperature": 0, "num_ctx": CONTEXTO}, "keep_alive": MANTENER}
         try:
             with self._http(self.timeout) as http:
                 r = http.post("/api/chat", json=cuerpo)
@@ -145,11 +153,11 @@ class ClienteOllama:
             respuesta = json.loads(contenido)
         # JSON no válido.
         except ValueError as e:
-            raise IaNoDisponible("El modelo no ha devuelto JSON válido") from e
+            raise RespuestaInvalida("El modelo no ha devuelto JSON válido") from e
         # Ollama ya obliga al esquema; se comprueba igualmente que estén los campos obligatorios (segunda red de seguridad).
         faltan = [c for c in esquema.get("required", []) if not isinstance(respuesta, dict) or c not in respuesta]
         if faltan:
-            raise IaNoDisponible(f"Al JSON del modelo le faltan campos: {', '.join(faltan)}")
+            raise RespuestaInvalida(f"Al JSON del modelo le faltan campos: {', '.join(faltan)}")
         return respuesta
 
 
