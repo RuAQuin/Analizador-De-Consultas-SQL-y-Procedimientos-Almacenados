@@ -323,10 +323,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 
 /* Módulo 2, parte 3: malas prácticas del análisis estático y su gravedad. */
 .etiqueta-grave { background: var(--danger-soft); color: var(--danger); }
-.etiqueta-aviso { background: #fdf1d8; color: #8a5a00; }
+.etiqueta-aviso, .alert-aviso { background: #fdf1d8; color: #8a5a00; }
+.alert-aviso { border-color: #e0b85a; }
 .etiqueta-info { background: var(--bg); color: var(--muted); }
 @media (prefers-color-scheme: dark) {
-    .etiqueta-aviso { background: #33270f; color: #f0c060; }
+    .etiqueta-aviso, .alert-aviso { background: #33270f; color: #f0c060; }
 }
 .hallazgo { padding: .6rem 0; border-bottom: 1px solid var(--line); }
 .hallazgo:last-child { border-bottom: 0; }

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!-- Módulo 2: los paneles del análisis de una consulta (malas prácticas, plan, SQL formateado, recomendaciones e
+     IA). Los usa la página de análisis para la consulta y, en un procedimiento, para cada sentencia de su cuerpo:
+     la misma interfaz. «res» es el análisis (null: todavía no se ha analizado nada). -->
+<th:block th:fragment="paneles(res)">
+        <section class="grid-2 results">
+            <article class="panel">
+                <h2 class="panel-title">Malas prácticas detectadas</h2>
+                <!-- Parte 3: hallazgos del análisis estático, de más grave a menos. -->
+                <div th:if="${res != null and res.hallazgos != null and !#lists.isEmpty(res.hallazgos)}">
+                    <div class="hallazgo" th:each="h : ${res.hallazgos}">
+                        <p class="hallazgo-titulo">
+                            <span class="etiqueta" th:classappend="|etiqueta-${#strings.toLowerCase(h.gravedad)}|"
+                                  th:text="${h.gravedad == 'GRAVE' ? 'Grave' : (h.gravedad == 'AVISO' ? 'Aviso' : 'Info')}">Aviso</span>
+                            <span th:text="${h.mensaje}">SELECT *: se leen todas las columnas</span>
+                        </p>
+                        <p class="muted" th:if="${h.marca != null}" th:text="|${h.posicion()}:|">Línea 1, columna 8:</p>
+                        <pre class="code-block" th:if="${h.marca != null}" th:text="${h.marca}">select * from clientes
+       ^</pre>
+                        <p class="muted" th:text="|→ ${h.recomendacion}|">→ Escribe solo las columnas que necesitas</p>
+                    </div>
+                </div>
+                <div class="empty" th:if="${res != null and res.hallazgos != null and #lists.isEmpty(res.hallazgos)}">
+                    No se han detectado malas prácticas estructurales.</div>
+                <div class="empty" th:if="${res != null and res.valido and res.hallazgos == null}">
+                    No se ha pedido el análisis estático.</div>
+                <div class="empty" th:if="${res == null or (!res.valido and res.hallazgos == null)}">
+                    Sin resultados todavía.</div>
+            </article>
+            <article class="panel">
+                <h2 class="panel-title">Explain Plan</h2>
+                <!-- Parte 4: si no admite EXPLAIN, por qué. -->
+                <div class="empty" th:if="${res != null and res.categoria != null and !res.explain}"
+                     th:text="${res.motivo}">DDL: ... solo análisis estático</div>
+                <!-- Partes 5 y 6: el plan de ejecución. Con parámetros ($1...), el genérico sin ejecutar la consulta;
+                     sin parámetros, el real con EXPLAIN (ANALYZE, BUFFERS), que la ejecuta y la deshace, o el estimado
+                     (EXPLAIN) si no se permite o tiene efectos que el ROLLBACK no deshace. -->
+                <div th:if="${res != null and res.explain and res.plan != null}" th:with="p=${res.plan}">
+                    <p class="clasificacion">
+                        <span class="etiqueta" th:classappend="${p.modo == 'EXPLAIN'} ? 'etiqueta-info'" th:text="${p.etiqueta()}">EXPLAIN (GENERIC_PLAN)</span>
+                        <span class="muted" th:if="${p.modo == 'GENERIC_PLAN'}" th:text="|Plan genérico para cualquier valor de ${res.listaParametros()}: la consulta no se ha ejecutado.|">
+                            Plan genérico para cualquier valor de $1: la consulta no se ha ejecutado.</span>
+                        <span class="muted" th:if="${p.analyze()}"
+                              th:text="${p.soloLectura} ? 'Ejecutada en solo lectura y deshecha (ROLLBACK): no se ha modificado nada.' : 'Ejecutada y deshecha (ROLLBACK): ningún cambio se ha guardado.'">
+                            Ejecutada y deshecha (ROLLBACK): ningún cambio se ha guardado.</span>
+                        <span class="muted" th:if="${p.modo == 'EXPLAIN'}" th:text="${p.motivo}">«Permitir EXPLAIN ANALYZE» está desmarcado: plan estimado, la consulta no se ha ejecutado.</span>
+                    </p>
+                    <!-- No se ha podido planificar o ejecutar (tabla o columna que no existe...): el error y dónde. -->
+                    <div class="alert alert-error" th:if="${p.error != null}" role="alert">
+                        <p th:text="${p.error}">PostgreSQL no ha podido planificar la consulta: ...</p>
+                        <p class="muted" th:if="${p.linea != null}" th:text="|Línea ${p.linea}, columna ${p.columna}:|">Línea 2, columna 6:</p>
+                        <pre class="code-block" th:if="${p.marca != null}" th:text="${p.marca}">from no_existe
+     ^</pre>
+                    </div>
+                    <div th:if="${p.error == null}">
+                        <p class="muted" th:text="|Coste total estimado: ${#numbers.formatDecimal(p.coste, 1, 'POINT', 2, 'COMMA')}|">Coste total estimado: 8,29</p>
+                        <!-- Parte 6: tiempos reales de planificación y de ejecución. -->
+                        <p class="muted" th:if="${p.analyze()}"
+                           th:text="|Planificación: ${#numbers.formatDecimal(p.tiempoPlanificacion, 1, 'POINT', 3, 'COMMA')} ms · Ejecución: ${#numbers.formatDecimal(p.tiempoEjecucion, 1, 'POINT', 3, 'COMMA')} ms|">
+                            Planificación: 0,120 ms · Ejecución: 0,045 ms</p>
+                        <div class="tabla-scroll">
+                            <table class="table plan">
+                                <thead><tr>
+                                    <th>Nodo</th><th>Coste (inicio … total)</th><th>Filas est.</th><th>Ancho</th>
+                                    <th:block th:if="${p.analyze()}"><th>Filas reales × bucles</th><th>Tiempo real (ms)</th><th>Bloques de tablas (caché / disco)</th></th:block>
+                                </tr></thead>
+                                <tbody>
+                                    <tr th:each="n, i : ${p.nodos}">
+                                        <td th:class="${n.claseNivel()}">
+                                            <strong th:text="${n.tipo}">Index Scan</strong>
+                                            <!-- Parte 7.1: este nodo tiene una recomendación (panel Recomendaciones). -->
+                                            <span class="etiqueta etiqueta-aviso" th:if="${#sets.contains(res.nodosConRecomendacion(), i.index)}"
+                                                  title="Ver el panel Recomendaciones">Recomendación</span>
+                                            <span class="code" th:if="${n.indice != null}" th:text="|usando ${n.indice}|">usando a_pkey</span>
+                                            <span class="code" th:if="${n.relacion != null}" th:text="|en ${n.relacion}|">en a</span>
+                                            <small class="muted plan-detalle" th:each="d : ${n.detalles}" th:text="${d}">Index Cond: (id = $1)</small>
+                                        </td>
+                                        <td class="code" th:text="|${#numbers.formatDecimal(n.costeInicio, 1, 'POINT', 2, 'COMMA')} … ${#numbers.formatDecimal(n.costeTotal, 1, 'POINT', 2, 'COMMA')}|">0,29 … 8,30</td>
+                                        <td th:text="${n.filas}">1</td>
+                                        <td th:text="${n.ancho}">36</td>
+                                        <!-- Parte 6: lo real. Si la estimación de filas se equivoca ×10 o más, se marca. -->
+                                        <th:block th:if="${p.analyze()}">
+                                            <td th:if="${n.noEjecutado()}" colspan="3" class="muted">No se ha llegado a ejecutar</td>
+                                            <th:block th:unless="${n.noEjecutado()}">
+                                                <td>
+                                                    <span th:text="|${#numbers.formatDecimal(n.filasReales, 1, 'POINT', 0, 'COMMA')} × ${n.bucles}|">99 × 1</span>
+                                                    <span class="etiqueta etiqueta-aviso" th:if="${n.desviado()}"
+                                                          th:title="|La estimación (${n.filas}) se equivoca ×${#numbers.formatDecimal(n.desviacion, 1, 'POINT', 1, 'COMMA')}|"
+                                                          th:text="|×${#numbers.formatDecimal(n.desviacion, 1, 'POINT', 0, 'COMMA')}|">×12</span>
+                                                </td>
+                                                <td class="code" th:text="${#numbers.formatDecimal(n.tiempo, 1, 'POINT', 3, 'COMMA')}">0,031</td>
+                                                <td class="code" th:text="|${n.bloquesMemoria} / ${n.bloquesDisco}|">3 / 0</td>
+                                            </th:block>
+                                        </th:block>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <p class="muted" th:if="${p.analyze() and #lists.contains(p.nodos.![desviado()], true)}">
+                            <span class="etiqueta etiqueta-aviso">×N</span> La estimación de filas se equivoca N veces o más (×10): las estadísticas pueden estar desactualizadas.</p>
+                    </div>
+                </div>
+                <div class="empty" th:if="${res == null or res.categoria == null}">Sin resultados todavía.</div>
+            </article>
+            <article class="panel">
+                <h2 class="panel-title">SQL formateado</h2>
+                <pre class="code-block" th:if="${res != null and res.formateado != null}"
+                     th:text="${res.formateado}">SELECT 1</pre>
+                <pre class="code-block empty-code" th:if="${res == null or res.formateado == null}"
+                     th:text="${res != null and res.valido and !form.formatear} ? '-- No se ha pedido formatear el SQL' : '-- El SQL formateado con pglast aparecerá aquí'">-- El SQL formateado con pglast aparecerá aquí</pre>
+            </article>
+            <article class="panel">
+                <h2 class="panel-title">Recomendaciones</h2>
+                <!-- Parte 7.1: motor de reglas. Cada recomendación con su gravedad, de dónde sale, la evidencia del
+                     plan y el SQL propuesto, que solo se muestra: el usuario decide. -->
+                <div th:if="${res != null and res.recomendaciones != null and !#lists.isEmpty(res.recomendaciones)}">
+                    <div class="hallazgo" th:each="r : ${res.recomendaciones}">
+                        <p class="hallazgo-titulo">
+                            <span class="etiqueta" th:classappend="|etiqueta-${#strings.toLowerCase(r.gravedad)}|"
+                                  th:text="${r.etiquetaGravedad()}">Aviso</span>
+                            <span th:text="${r.mensaje}">Seq Scan en una tabla grande que descarta casi todas las filas</span>
+                        </p>
+                        <p class="muted" th:text="${r.fuente()}">EXPLAIN · con datos reales (EXPLAIN ANALYZE)</p>
+                        <p class="muted" th:if="${res.nombreNodo(r.nodo) != null}"
+                           th:text="|Nodo del plan: ${res.nombreNodo(r.nodo)}|">Nodo del plan: Seq Scan en pedidos</p>
+                        <p class="muted" th:if="${r.evidencia != null}" th:text="|Evidencia: ${r.evidencia}|">Evidencia: lee 100.000 filas y se queda con 1</p>
+                        <p class="muted" th:if="${r.relacionados != null and !#lists.isEmpty(r.relacionados)}"
+                           th:text="|Confirma el hallazgo estático ${#strings.listJoin(r.relacionados, ', ')}|">Confirma el hallazgo estático FUNCION_EN_COLUMNA</p>
+                        <p class="muted" th:text="|→ ${r.recomendacion}|">→ Crea un índice sobre las columnas del filtro</p>
+                        <pre class="code-block" th:if="${r.sql != null}" th:text="${r.sql}">CREATE INDEX ON pedidos (estado);</pre>
+                    </div>
+                    <p class="muted">El SQL propuesto no se ejecuta: revísalo y decide si aplicarlo.</p>
+                </div>
+                <div class="empty" th:if="${res != null and res.valido and res.plan != null and res.plan.error == null and #lists.isEmpty(res.recomendaciones)}">
+                    El plan no muestra ninguna de las patologías del motor de reglas.</div>
+                <div class="empty" th:if="${res != null and res.valido and (res.plan == null or res.plan.error != null) and #lists.isEmpty(res.recomendaciones)}">
+                    Sin plan de ejecución no hay recomendaciones del motor de reglas: revisa las malas prácticas detectadas.</div>
+                <div class="empty" th:if="${res == null or !res.valido}">Sin resultados todavía.</div>
+            </article>
+        </section>
+
+        <!-- Partes 7.2 y 7.3: IA local (Ollama). La API redacta el análisis en segundo plano: lo de arriba se
+             muestra sin esperarla e ia.js pregunta cómo va hasta que termina. -->
+        <section class="panel panel-ancho panel-ia" th:if="${res != null and res.valido}">
+            <h2 class="panel-title">Análisis con IA (Ollama)</h2>
+            <div class="empty" th:if="${!form.redactarIa}">No se ha pedido la redacción con IA.</div>
+            <!-- No se ha podido crear la tarea (Ollama no disponible): el motivo. El resto del análisis no cambia. -->
+            <div class="empty" th:if="${form.redactarIa and res.tareaIa != null and res.tareaIa.terminada()}"
+                 th:text="|IA no disponible: ${res.tareaIa.error}. El resto del análisis no depende de ella.|">
+                IA no disponible: Ollama no responde. El resto del análisis no depende de ella.</div>
+            <div th:if="${form.redactarIa and res.tareaIa != null and !res.tareaIa.terminada()}"
+                 th:attr="data-tarea-ia=@{/analisis/ia/{id}(id=${res.tareaIa.id})}">
+                <!-- Partes 7.3 y 7.4: ia.js pinta aquí las secciones (legibilidad, plan, recomendaciones, opiniones y
+                     reescritura) según llegan. -->
+                <p class="muted">La IA redacta los hechos que ya han obtenido pglast, EXPLAIN y el motor de reglas;
+                    la opinión estática es suya y no está confirmada. La opinión dinámica (solo con EXPLAIN ANALYZE)
+                    tampoco, pero nunca contradice al motor de reglas. Lo que no cuadra con los hechos se descarta.
+                    La consulta reescrita solo se muestra si PostgreSQL verifica que devuelve lo mismo.</p>
+                <p class="muted ia-estado">Esperando a Ollama…</p>
+                <div class="ia-secciones"></div>
+                <p class="muted ia-fuente" hidden></p>
+            </div>
+        </section>
+</th:block>
+</body>
+</html>

@@ -407,6 +407,8 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 | 7.2 Ollama en el proyecto | Hecho |
 | 7.3 Ollama redacta (legibilidad, planes, recomendaciones, opiniones estática y dinámica) | Hecho |
 | 7.4 Ollama reescribe SQL (verificando el resultado) | Hecho |
+| Corrección: Procedimientos, funciones y DO: sus sentencias, analizadas una a una (versión mínima) | Hecho |
+| Corrección: Rutina con su llamada (CALL/SELECT): cada sentencia con los valores de la llamada, analizada como una consulta | Hecho |
 
 `POST /analisis` recibe `{"sql": "...", "tipo": "CONSULTA" | "PROCEDIMIENTO", "bbdd": "tienda" | null,
 "estatico": true, "formatear": true, "analyze": true}` y responde 200 (422 si el SQL está vacío, pasa de 50 000 caracteres o el
@@ -701,6 +703,41 @@ comprobación dice poco.
    "verificacion": {"filas": 100000, "columnas": 2, "tiempo_original_ms": 412.962, "tiempo_reescrita_ms": 63.525}}]}
 ```
 
+**Procedimientos, funciones y bloques DO** (`plano_consultas/rutinas.py` y `plano_consultas/guion.py`). pglast
+solo analiza la cabecera de `CREATE PROCEDURE/FUNCTION` (el cuerpo entre `$$` es un texto) y `CALL` no tiene plan de
+ejecución. Pero una rutina es un conjunto de consultas, y esas sí se saben analizar: `POST /analisis` saca las
+sentencias del cuerpo y analiza cada una **igual que una consulta** (mismas opciones: estático, EXPLAIN ANALYZE si se
+permite, motor de reglas e IA si se pide), en `rutina.sentencias`. La rutina no se crea ni se ejecuta.
+
+- `LANGUAGE sql`: cada sentencia del cuerpo; `LANGUAGE plpgsql` (y `DO`): las sentencias SQL completas del árbol de
+  `parse_plpgsql_json` (SELECT, `OPEN ... FOR`, `FOR ... IN SELECT`, `RETURN QUERY`, INSERT/UPDATE/DELETE...), con su
+  línea y sin el `INTO variable`. Las condiciones (`IF v > 0`), las asignaciones y el SQL dinámico (`EXECUTE`) no son
+  sentencias;
+- **con su llamada** (el guion: la definición y detrás `CALL`, `SELECT`, `FETCH`, `CLOSE` o `BEGIN/COMMIT`; otra
+  cosa es un error), los valores constantes de la primera llamada se ponen en lugar de sus parámetros en el árbol de
+  pglast: con `CALL consultar_tabla(5, 'mi_cursor')`, `WHERE id = p_id` queda `WHERE id = 5` y se analiza como si
+  se hubiera escrito a mano (con EXPLAIN ANALYZE, que la ejecuta y la deshace). Los argumentos van por posición o por
+  nombre (`p_id => 5`); los que faltan toman su `DEFAULT` si es constante; en un `CALL` también se escriben los `OUT`
+  (y se saltan);
+- **sin valor** (no hay llamada, variables internas como `v_total` o el campo `r.id` de un `record`, argumentos que no
+  son constantes), la variable se cambia por `$1`, `$2`...: la sentencia se analiza como consulta parametrizada, con
+  su plan genérico (parte 5) y sin ejecutarla, y `aviso` dice por qué;
+- como mucho 20 sentencias (`MAX_SENTENCIAS`); las rutinas en otros lenguajes o sin cuerpo `$$` dicen por qué no se
+  analizan.
+
+```json
+"rutina": {"tipo": "PROCEDIMIENTO", "nombre": "consultar_tabla", "lenguaje": "plpgsql", "omitidas": 0, "motivo": null,
+  "sentencias": [{"linea": 8, "sql": "SELECT * FROM mi_tabla WHERE id = p_id",
+                  "analizada": "SELECT * FROM mi_tabla WHERE id = 5", "variables": [], "valores": ["p_id = 5"],
+                  "aviso": null,
+                  "analisis": {"hallazgos": [...], "plan": {"modo": "ANALYZE", ...}, "recomendaciones": [...],
+                               "tarea_ia": {...}}}]}
+```
+
+En la WebApp, cada sentencia se muestra con los mismos paneles que una consulta (malas prácticas, Explain Plan, SQL
+formateado, recomendaciones e IA), precedidos de «Sentencia 1 de N · línea 8», los valores de la llamada y, si se
+analiza con parámetros, el aviso.
+
 **Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
 no se conecta al servidor. Con `bbdd`, la API comprueba que:
 
@@ -720,6 +757,11 @@ pytest
 
 Los tests de `test_creacion.py` que necesitan PostgreSQL se saltan si no está arrancado
 (`docker compose up -d`); crean BBDD `test_...` y las borran al terminar.
+
+Los de `test_analisis_rutinas.py` (procedimientos) comprueban con la BBDD de pruebas que cada sentencia del cuerpo,
+con los valores de la llamada, tiene el mismo análisis que la consulta escrita a mano (EXPLAIN ANALYZE incluido), que
+sin llamada se analiza con parámetros y aviso, y que no queda nada: ni la rutina (no se crea) ni cambios en los datos
+(aunque una sentencia borre filas).
 
 Los de `test_ia.py` (parte 7.2), `test_ia_redaccion.py` (parte 7.3) y `test_ia_reescritura.py` (parte 7.4) usan un
 Ollama falso (`httpx.MockTransport`, que responde según la sección pedida): no necesitan Ollama ni GPU. Los de la

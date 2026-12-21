@@ -103,6 +103,13 @@ public class AnalisisController {
                 recordarTareaIa(analisis.tareaIa(), sesion);
                 model.addAttribute("tareaIa", analisis.tareaIa());
             }
+            // En un procedimiento, cada sentencia del cuerpo tiene su propia tarea de IA.
+            if (analisis.rutina() != null) {
+                analisis.rutina().sentencias().stream()
+                        .map(s -> s.analisis().tareaIa())
+                        .filter(java.util.Objects::nonNull)
+                        .forEach(t -> recordarTareaIa(t, sesion));
+            }
         } catch (ApiNoDisponibleException e) {
             model.addAttribute("error", e.getMessage());
         }

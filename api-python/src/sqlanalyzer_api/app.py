@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 import psycopg
+from pglast import ast
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -21,6 +22,9 @@ from .plano_datos import (FICHERO_DUMP, Conexion, analizar_bbdd, analizar_depend
 from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar, marca_error, parametros,
                               parsear, plan_generico, plan_real, recomendar, revisar_destino)
 from .plano_datos.ddl import linea_columna
+from .plano_consultas.rutinas import Rutina, rutina
+from .plano_consultas.guion import separar, valores_llamada
+from .plano_datos.ddl import ErrorDdl
 from .ia import ClienteOllama, ColaTareas, Hechos, Tarea, redactar
 
 app = FastAPI(title="SQL Analyzer API", version="0.1.0")
@@ -651,6 +655,41 @@ class RespuestaConsulta(BaseModel):
     recomendaciones: list[RecomendacionDto] = []
     # Parte 7.3. Tarea de IA que redacta el análisis (se consulta en GET /ia/tareas/{id}). None si no se ha pedido.
     tarea_ia: TareaIaDto | None = None
+    # Procedimientos, funciones y bloques DO: sus sentencias, analizadas una a una. None si no es una rutina.
+    rutina: RutinaDto | None = None
+
+
+# Una sentencia del cuerpo de la rutina y su análisis (como consulta parametrizada, sin ejecutarla).
+class SentenciaRutinaDto(BaseModel):
+    # Línea en el SQL enviado (empieza en 1).
+    linea: int | None = None
+    # Tal como está en el cuerpo.
+    sql: str
+    # La que se analiza: con los valores de la llamada (WHERE id = 5) y las variables sin valor cambiadas por $1...
+    analizada: str
+    # variables[i] es la variable sin valor que se ha cambiado por $(i+1).
+    variables: list[str] = []
+    # Los valores de la llamada que se han puesto («p_id = 5»).
+    valores: list[str] = []
+    # Si se analiza con parámetros ($1...) por no tener sus valores: por qué. None si tiene todos sus valores.
+    aviso: str | None = None
+    # Su análisis: el mismo que el de una consulta (estático, plan, motor de reglas e IA si se pide).
+    analisis: RespuestaConsulta
+
+
+class RutinaDto(BaseModel):
+    # PROCEDIMIENTO, FUNCION o DO.
+    tipo: str
+    nombre: str | None = None
+    lenguaje: str
+    sentencias: list[SentenciaRutinaDto] = []
+    # Sentencias que no se han analizado por ser demasiadas.
+    omitidas: int = 0
+    # Por qué no se han sacado sus sentencias (otro lenguaje, sin cuerpo...).
+    motivo: str | None = None
+
+
+RespuestaConsulta.model_rebuild()
 
 
 @app.post("/analisis", response_model=RespuestaConsulta)
@@ -669,6 +708,13 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
 
     Parte 7.3: si se pide (ia), crea la tarea de IA que redacta el análisis con estos hechos y devuelve su id sin
     esperarla. Los hechos no salen de la API: nadie puede pasarle a la IA otros distintos."""
+    # Guion de una rutina (CREATE PROCEDURE/FUNCTION y sus llamadas): se analiza la definición con los valores que
+    # le da la primera llamada.
+    guion = separar(peticion.sql)
+    if guion is not None and guion.error:
+        return RespuestaConsulta(valido=False, errores=_errores([ErrorDdl(guion.error)]), tipo=peticion.tipo)
+    if guion is not None:
+        peticion = peticion.model_copy(update={"sql": guion.definicion})
     # Parseo de la petición
     parseo = parsear(peticion.sql, peticion.formatear)
     if not parseo.valido:
@@ -701,19 +747,57 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     reglas = recomendar(obtenido, numeros, clasificacion.categoria,
                         estatico.hallazgos if peticion.estatico else None) if destino.valido else []
     recomendaciones = [RecomendacionDto(**vars(r)) for r in reglas]
-    # Parte 7.3. La IA redacta en segundo plano: el análisis se devuelve ya.
+    # Procedimientos, funciones y DO: cada sentencia de su cuerpo se analiza como una consulta, con los valores que
+    # le da la llamada (guion); las que no los tienen, con parámetros ($1...).
+    valores = (valores_llamada(guion, parseo.sentencia.stmt)
+               if guion is not None and isinstance(parseo.sentencia.stmt, ast.CreateFunctionStmt) else {})
+    rutina_ = rutina(peticion.sql, parseo.sentencia.stmt, valores) if destino.valido else None
+    motivo = clasificacion.motivo
+    if rutina_ is not None and rutina_.sentencias:
+        n = len(rutina_.sentencias)
+        cuales = ("se analiza su única sentencia como una consulta" if n == 1 else
+                  f"se analizan las {n} sentencias de su cuerpo una a una como consultas")
+        motivo = (f"{clasificacion.categoria}: {type(parseo.sentencia.stmt).__name__} no tiene plan de ejecución; "
+                  f"{cuales}")
+    # Parte 7.3. La IA redacta en segundo plano: el análisis se devuelve ya. En una rutina, la de cada sentencia.
     # Parte 7.4: con la BBDD objetivo y la conexión, para verificar la reescritura.
     tarea_ia = _tarea_ia(Hechos(sql=peticion.sql, hallazgos=estatico.hallazgos if peticion.estatico else None,
                                 plan=obtenido, recomendaciones=reglas, bbdd=destino.bbdd, conexion=con),
                          cliente_ia, tareas) \
-        if peticion.ia and destino.valido else None
+        if peticion.ia and destino.valido and not (rutina_ is not None and rutina_.sentencias) else None
     # Resultado del análisis.
     return RespuestaConsulta(valido=destino.valido, errores=_errores(destino.errores), tipo=peticion.tipo,
                              bbdd=destino.bbdd, version=destino.version, sentencia=parseo.tipo,
                              formateado=parseo.formateado, avisos=avisos, fingerprint=estatico.fingerprint,
                              tablas=estatico.tablas, hallazgos=hallazgos, categoria=clasificacion.categoria,
-                             explain=clasificacion.explain, motivo=clasificacion.motivo, parametros=numeros,
-                             plan=plan, recomendaciones=recomendaciones, tarea_ia=tarea_ia)
+                             explain=clasificacion.explain, motivo=motivo, parametros=numeros,
+                             plan=plan, recomendaciones=recomendaciones, tarea_ia=tarea_ia,
+                             rutina=_rutina(rutina_, peticion, con, cliente_ia, tareas, bool(valores))
+                             if rutina_ is not None else None)
+
+
+def _rutina(r: Rutina, peticion: PeticionConsulta, con: Conexion, cliente_ia: ClienteOllama, tareas: ColaTareas,
+            con_valores: bool) -> RutinaDto:
+    """Analiza cada sentencia de la rutina igual que una consulta, con las mismas opciones (estático, EXPLAIN ANALYZE
+    si se permite, motor de reglas e IA si se pide). Con los valores de la llamada es una consulta normal; si le
+    falta alguno, se analiza con parámetros ($1...) y plan genérico, y se avisa de por qué."""
+    sentencias = []
+    for s in r.sentencias:
+        sub = peticion.model_copy(update={"sql": s.analizada, "tipo": "CONSULTA"})
+        aviso = None
+        if s.variables:
+            cuales = ", ".join(f"${i} = {v}" for i, v in enumerate(s.variables, 1))
+            aviso = (f"No hay ninguna llamada (CALL) que dé valores a sus parámetros: se analiza como consulta "
+                     f"parametrizada ({cuales}), con su plan genérico y sin ejecutarla." if not con_valores else
+                     f"La llamada no da valor a {', '.join(s.variables)} (variable de la rutina o argumento que no "
+                     f"es constante): se analiza como consulta parametrizada ({cuales}), con su plan genérico y sin "
+                     "ejecutarla.")
+        sentencias.append(SentenciaRutinaDto(linea=s.linea, sql=s.sql, analizada=s.analizada, variables=s.variables,
+                                             valores=s.valores, aviso=aviso,
+                                             # Se usa el analizar_consulta de las consultas normales.
+                                             analisis=analizar_consulta(sub, con, cliente_ia, tareas)))
+    return RutinaDto(tipo=r.tipo, nombre=r.nombre, lenguaje=r.lenguaje, sentencias=sentencias, omitidas=r.omitidas,
+                     motivo=r.motivo)
 
 
 def _plan(sql: str, p) -> PlanDto:

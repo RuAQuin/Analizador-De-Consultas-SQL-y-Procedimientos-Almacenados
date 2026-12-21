@@ -8,6 +8,8 @@ import es.tfg.sqlanalyzer.api.ErrorDdl;
 import es.tfg.sqlanalyzer.api.Hallazgo;
 import es.tfg.sqlanalyzer.api.NodoPlan;
 import es.tfg.sqlanalyzer.api.PlanEjecucion;
+import es.tfg.sqlanalyzer.api.Rutina;
+import es.tfg.sqlanalyzer.api.SentenciaRutina;
 import es.tfg.sqlanalyzer.api.Recomendacion;
 import es.tfg.sqlanalyzer.api.TareaIa;
 import es.tfg.sqlanalyzer.model.BbddPropietario;
@@ -678,5 +680,122 @@ class AnalisisTests {
                 .thenReturn(conError(new ErrorDdl("syntax error at or near \"FORM\"", 1, 10), "SELECT * FORM a"));
         mvc.perform(post("/analisis").with(csrf()).param("sql", "SELECT * FORM a").param("tipo", "CONSULTA"))
            .andExpect(content().string(not(containsString("Análisis con IA (Ollama)"))));
+    }
+
+    // --- Procedimientos, funciones y DO: sentencias del cuerpo ---
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Con los valores del CALL: la sentencia (WHERE id = 5) con los mismos paneles que una consulta (malas prácticas,
+    // plan de EXPLAIN ANALYZE, SQL formateado y recomendaciones), sin aviso.
+    void laSentenciaDelProcedimientoSeAnalizaComoUnaConsulta() throws Exception {
+        var analyze = new PlanEjecucion("ANALYZE", List.of(), 8.29, List.of(new NodoPlan(0, "Index Scan", "mi_tabla",
+                "mi_tabla_pkey", 0.29, 8.29, 1, 40, List.of("Index Cond: (id = 5)"), 0.015, 1.0, 1L, 3L, 0L, 1.0)),
+                null, null, null, null, null, true, 0.1, 0.04);
+        var sentencia = new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "SelectStmt",
+                "SELECT *\nFROM mi_tabla\nWHERE id = 5", List.of(), "fp", List.of("mi_tabla"),
+                List.of(new Hallazgo("SELECT_ASTERISCO", "AVISO", "SELECT *: se leen todas las columnas",
+                        "Escribe solo las columnas", null, null, null)),
+                "DQL", true, "DQL: ...", List.of(), analyze,
+                List.of(new Recomendacion("REGLA", "INFO", "Mensaje de la regla", "Haz esto", null, null, null, false,
+                        null, List.of())));
+        var rutina = new Rutina("PROCEDIMIENTO", "consultar_tabla", "plpgsql", List.of(new SentenciaRutina(8,
+                "SELECT * FROM mi_tabla WHERE id = p_id", "SELECT * FROM mi_tabla WHERE id = 5", List.of(),
+                List.of("p_id = 5"), null, sentencia)), 0, null);
+        var procedimiento = new AnalisisConsulta(true, List.of(), "PROCEDIMIENTO", "mia", "17.6", null,
+                "CreateFunctionStmt", null, List.of(), "fp", List.of(), List.of(), "DDL", false, "DDL: ...", List.of(),
+                null, List.of(), null, rutina);
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(procedimiento);
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "CREATE PROCEDURE ...").param("tipo", "PROCEDIMIENTO")
+                .param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString("Sentencias del cuerpo · Procedimiento consultar_tabla (plpgsql)")))
+           .andExpect(content().string(containsString("Sentencia 1 de 1 · línea 8")))
+           .andExpect(content().string(containsString("Con los valores de la llamada: p_id = 5")))
+           .andExpect(content().string(containsString("SELECT * FROM mi_tabla WHERE id = 5")))
+           // Los paneles de una consulta.
+           .andExpect(content().string(containsString("Malas prácticas detectadas")))
+           .andExpect(content().string(containsString("SELECT *: se leen todas las columnas")))
+           .andExpect(content().string(containsString("Ejecutada en solo lectura y deshecha (ROLLBACK)")))
+           .andExpect(content().string(containsString("Index Cond: (id = 5)")))
+           .andExpect(content().string(containsString("SELECT *\nFROM mi_tabla\nWHERE id = 5")))
+           .andExpect(content().string(containsString("Mensaje de la regla")))
+           .andExpect(content().string(not(containsString("alert-aviso"))))
+           // Una sola vez: los paneles del CREATE no se muestran.
+           .andExpect(content().string(not(containsString("DDL: ...</div>"))));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Sin CALL: cada sentencia parametrizada, con su plan genérico y el aviso de por qué.
+    void sinLlamadaLaSentenciaParametrizadaConSuAviso() throws Exception {
+        var plan = new PlanEjecucion("GENERIC_PLAN", List.of(1), 8.29, List.of(
+                new NodoPlan(0, "Index Scan", "mi_tabla", "mi_tabla_pkey", 0.29, 8.29, 1, 40, List.of())),
+                null, null, null, null);
+        var sentencia = new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "SelectStmt", null,
+                List.of(), "fp", List.of("mi_tabla"), List.of(), "DQL", true, "DQL: ...", List.of(1), plan);
+        var aviso = "No hay ninguna llamada (CALL) que dé valores a sus parámetros: se analiza como consulta "
+                + "parametrizada ($1 = p_id), con su plan genérico y sin ejecutarla.";
+        var rutina = new Rutina("PROCEDIMIENTO", "consultar_tabla", "plpgsql", List.of(
+                new SentenciaRutina(8, "SELECT * FROM mi_tabla WHERE id = p_id", "SELECT * FROM mi_tabla WHERE id = $1",
+                        List.of("p_id"), List.of(), aviso, sentencia),
+                new SentenciaRutina(12, "SELECT 1", "SELECT 1", List.of(), sentencia)), 0, null);
+        var procedimiento = new AnalisisConsulta(true, List.of(), "PROCEDIMIENTO", "mia", "17.6", null,
+                "CreateFunctionStmt", null, List.of(), "fp", List.of(), List.of(), "DDL", false, "DDL: ...", List.of(),
+                null, List.of(), null, rutina);
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(procedimiento);
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "CREATE PROCEDURE ...").param("tipo", "PROCEDIMIENTO")
+                .param("bbddDestino", "mia"))
+           .andExpect(content().string(containsString("Sentencia 1 de 2 · línea 8")))
+           .andExpect(content().string(containsString("Sentencia 2 de 2 · línea 12")))
+           .andExpect(content().string(containsString("SELECT * FROM mi_tabla WHERE id = $1")))
+           .andExpect(content().string(containsString(aviso)))
+           .andExpect(content().string(containsString("Plan genérico para cualquier valor de $1: la consulta no se ha ejecutado.")))
+           .andExpect(content().string(not(containsString("Con los valores de la llamada"))));
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Con IA: cada sentencia tiene su panel de IA con su tarea, y la WebApp deja consultarlas todas.
+    void cadaSentenciaTieneSuTareaDeIa() throws Exception {
+        var sentencia1 = new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "SelectStmt", null,
+                List.of(), "fp", List.of(), List.of(), "DQL", true, "DQL: ...", List.of(), null, List.of(),
+                new TareaIa("t-1", "analisis", "pendiente", 0, null, null, 0.0));
+        var sentencia2 = new AnalisisConsulta(true, List.of(), "CONSULTA", "mia", "17.6", null, "SelectStmt", null,
+                List.of(), "fp", List.of(), List.of(), "DQL", true, "DQL: ...", List.of(), null, List.of(),
+                new TareaIa("t-2", "analisis", "pendiente", 1, null, null, 0.0));
+        var rutina = new Rutina("FUNCION", "f", "sql", List.of(
+                new SentenciaRutina(3, "SELECT 1", "SELECT 1", List.of(), sentencia1),
+                new SentenciaRutina(4, "SELECT 2", "SELECT 2", List.of(), sentencia2)), 0, null);
+        var funcion = new AnalisisConsulta(true, List.of(), "PROCEDIMIENTO", "mia", "17.6", null,
+                "CreateFunctionStmt", null, List.of(), "fp", List.of(), List.of(), "DDL", false, "DDL: ...", List.of(),
+                null, List.of(), null, rutina);
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(funcion);
+        var sesion = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/analisis").with(csrf()).session(sesion).param("sql", "CREATE FUNCTION ...")
+                .param("tipo", "PROCEDIMIENTO").param("bbddDestino", "mia").param("redactarIa", "true"))
+           .andExpect(content().string(containsString("data-tarea-ia=\"/analisis/ia/t-1\"")))
+           .andExpect(content().string(containsString("data-tarea-ia=\"/analisis/ia/t-2\"")));
+        when(api.tareaIa("t-2")).thenReturn(new TareaIa("t-2", "analisis", "en_curso", 0, null, null, 1.0));
+        mvc.perform(get("/analisis/ia/t-2").session(sesion)).andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(username = "pepe", roles = "USUARIO")
+    // Una rutina de la que no se pueden sacar sentencias (otro lenguaje): el motivo.
+    void rutinaSinSentenciasMuestraElMotivo() throws Exception {
+        var rutina = new Rutina("FUNCION", "f", "plpython3u", List.of(), 0,
+                "Está escrita en plpython3u: solo se analizan las sentencias de las rutinas en SQL o PL/pgSQL.");
+        var funcion = new AnalisisConsulta(true, List.of(), "PROCEDIMIENTO", null, null, null, "CreateFunctionStmt",
+                null, List.of(), "fp", List.of(), List.of(), "DDL", false, "DDL: ...", List.of(), null, List.of(), null,
+                rutina);
+        when(api.analizarConsulta(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
+                .thenReturn(funcion);
+        mvc.perform(post("/analisis").with(csrf()).param("sql", "CREATE FUNCTION ...").param("tipo", "PROCEDIMIENTO"))
+           .andExpect(content().string(containsString("Función f (plpython3u)")))
+           .andExpect(content().string(containsString("solo se analizan las sentencias de las rutinas en SQL o PL/pgSQL")))
+           .andExpect(content().string(not(containsString("Analizar esta sentencia"))));
     }
 }

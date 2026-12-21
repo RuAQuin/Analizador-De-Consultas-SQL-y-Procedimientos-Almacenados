@@ -11,6 +11,7 @@ import java.util.List;
  * Parte 3: el análisis estático (fingerprint, tablas y malas prácticas). Parte 4: ¿SELECT o DML? (si se hará EXPLAIN).
  * Parte 5: si tiene parámetros ($1...), el plan genérico (EXPLAIN (GENERIC_PLAN)).
  * Si no es válida, errores dice por qué (error de sintaxis, BBDD que no es del módulo 1...).
+ * Procedimientos, funciones y bloques DO: rutina, con cada sentencia de su cuerpo analizada como consulta.
  */
 public record AnalisisConsulta(boolean valido,
                                List<ErrorDdl> errores,
@@ -46,7 +47,19 @@ public record AnalisisConsulta(boolean valido,
                                // Parte 7.1. Recomendaciones del motor de reglas, de más grave a menos.
                                List<Recomendacion> recomendaciones,
                                // Parte 7.3. Tarea de IA que redacta el análisis; null si no se ha pedido.
-                               @JsonProperty("tarea_ia") TareaIa tareaIa) implements Serializable {
+                               @JsonProperty("tarea_ia") TareaIa tareaIa,
+                               // Procedimiento, función o DO: sus sentencias analizadas una a una; null si no lo es.
+                               Rutina rutina) implements Serializable {
+
+    /** Sin rutina: la respuesta de las partes 1 a 7.4 para una consulta. */
+    public AnalisisConsulta(boolean valido, List<ErrorDdl> errores, String tipo, String bbdd, String version,
+                            String marca, String sentencia, String formateado, List<String> avisos, String fingerprint,
+                            List<String> tablas, List<Hallazgo> hallazgos, String categoria, boolean explain,
+                            String motivo, List<Integer> parametros, PlanEjecucion plan,
+                            List<Recomendacion> recomendaciones, TareaIa tareaIa) {
+        this(valido, errores, tipo, bbdd, version, marca, sentencia, formateado, avisos, fingerprint, tablas, hallazgos,
+                categoria, explain, motivo, parametros, plan, recomendaciones, tareaIa, null);
+    }
 
     /** Sin la parte 5 (sin parámetros ni plan): la respuesta de las partes 1 a 4. */
     public AnalisisConsulta(boolean valido, List<ErrorDdl> errores, String tipo, String bbdd, String version,
