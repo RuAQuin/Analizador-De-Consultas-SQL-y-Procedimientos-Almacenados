@@ -119,7 +119,9 @@ def por_seccion(resultado):
 def test_secciones_con_todos_los_hechos():
     assert [(s["seccion"], s["estado"], s["confirmada"]) for s in secciones(HECHOS)] == [
         ("legibilidad", "pendiente", True), ("plan", "pendiente", True), ("recomendaciones", "pendiente", True),
-        ("opinion", "pendiente", False), ("opinion_dinamica", "pendiente", False)]
+        ("opinion", "pendiente", False), ("opinion_dinamica", "pendiente", False),
+        # Sin BBDD objetivo ni conexión no se puede verificar una reescritura (parte 7.4, test_ia_reescritura.py).
+        ("reescritura", "omitida", True)]
 
 
 def test_secciones_sin_hechos_se_omiten_con_el_motivo():
@@ -162,7 +164,8 @@ def test_redacta_las_cinco_secciones():
     s = por_seccion(r)
     assert [x[0] for x in llamadas] == ["legibilidad", "plan", "recomendaciones", "opinion", "opinion_dinamica"]
     assert (r["modelo"], r["procesador"]) == (MODELO, "GPU")
-    assert all(x["estado"] == "hecha" and x["descartados"] == 0 for x in r["secciones"])
+    assert all(x["estado"] == "hecha" and x["descartados"] == 0 for x in r["secciones"][:5])
+    assert s["reescritura"]["estado"] == "omitida"
     assert [(i["ref"], i["titulo"], i["gravedad"]) for i in s["legibilidad"]["items"]] == [
         ("H1", HALLAZGOS[0].mensaje, "AVISO"), ("H2", HALLAZGOS[1].mensaje, "AVISO")]
     assert s["plan"]["resumen"].startswith("Une pedidos y clientes")
@@ -199,9 +202,9 @@ def test_el_modelo_recibe_los_hechos_y_no_otra_cosa():
 def test_publica_cada_seccion_en_cuanto_esta():
     estados = []
     redactar(falso(), HECHOS, lambda parcial: estados.append([s["estado"] for s in parcial["secciones"]]))
-    assert estados[0] == ["pendiente"] * 5
-    assert ["hecha", "en_curso", "pendiente", "pendiente", "pendiente"] in estados
-    assert estados[-1] == ["hecha"] * 5
+    assert estados[0] == ["pendiente"] * 5 + ["omitida"]
+    assert ["hecha", "en_curso", "pendiente", "pendiente", "pendiente", "omitida"] in estados
+    assert estados[-1] == ["hecha"] * 5 + ["omitida"]
 
 
 def test_respuesta_invalida_en_una_seccion_y_se_sigue_con_las_demas():
@@ -489,7 +492,7 @@ def test_analisis_con_ia_crea_la_tarea_con_los_hechos():
     # Sin BBDD objetivo: no hay plan ni recomendaciones.
     assert [(k, v["estado"]) for k, v in s.items()] == [("legibilidad", "hecha"), ("plan", "omitida"),
                                                          ("recomendaciones", "omitida"), ("opinion", "hecha"),
-                                                         ("opinion_dinamica", "omitida")]
+                                                         ("opinion_dinamica", "omitida"), ("reescritura", "omitida")]
     assert "SELECT *" in llamadas[0][1]["messages"][1]["content"]
 
 
@@ -522,7 +525,7 @@ def test_ollama_real_redacta_el_analisis():
     r = redactar(c, HECHOS)
     s = por_seccion(r)
     # El modelo puede equivocarse (entonces la sección acaba en error), pero nunca debe romper la tarea.
-    assert all(x["estado"] in ("hecha", "error") for x in r["secciones"])
+    assert all(x["estado"] in ("hecha", "error") for x in r["secciones"][:5])
     assert any(x["estado"] == "hecha" for x in r["secciones"])
     for item in s["legibilidad"]["items"]:
         assert item["ref"] in ("H1", "H2")

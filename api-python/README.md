@@ -60,9 +60,9 @@ uvicorn sqlanalyzer_api.app:app --reload
 | GET | `/bbdd/dumps/{fichero}` | Paso 8.1: descarga un dump |
 | POST | `/bbdd/servidor/probar` | Paso 9: prueba la conexión con el PostgreSQL de otro equipo de la red |
 | POST | `/bbdd/restaurar` | Paso 9: restaura el respaldo del paso 8 en el PostgreSQL de otro equipo |
-| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (de momento, partes 1 a 7.3: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros, EXPLAIN ANALYZE con valores, motor de reglas y, con `ia`, la tarea de IA que lo redacta) |
+| POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (partes 1 a 7.4: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros, EXPLAIN ANALYZE con valores, motor de reglas y, con `ia`, la tarea de IA que lo redacta y propone una reescritura verificada) |
 | GET | `/ia/estado` | Parte 7.2: si Ollama está arrancado, si tiene el modelo y dónde está cargado (GPU o CPU) |
-| GET | `/ia/tareas/{id}` | Partes 7.2 y 7.3: cómo va la tarea de IA (pendiente, en curso, hecha o error) y lo que lleva redactado |
+| GET | `/ia/tareas/{id}` | Partes 7.2 a 7.4: cómo va la tarea de IA (pendiente, en curso, hecha o error) y lo que lleva redactado |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -406,7 +406,7 @@ las modifica. Se hace parte por parte siguiendo el diagrama del esquema:
 | 7.1 Motor de reglas y recomendaciones | Hecho |
 | 7.2 Ollama en el proyecto | Hecho |
 | 7.3 Ollama redacta (legibilidad, planes, recomendaciones, opiniones estática y dinámica) | Hecho |
-| 7.4 Ollama reescribe SQL (verificando el resultado) | Pendiente |
+| 7.4 Ollama reescribe SQL (verificando el resultado) | Hecho |
 
 `POST /analisis` recibe `{"sql": "...", "tipo": "CONSULTA" | "PROCEDIMIENTO", "bbdd": "tienda" | null,
 "estatico": true, "formatear": true, "analyze": true}` y responde 200 (422 si el SQL está vacío, pasa de 50 000 caracteres o el
@@ -610,7 +610,7 @@ una, publicadas en cuanto están:
 | `legibilidad` | Explica cada hallazgo (H1, H2...) | Hallazgos de pglast y el SQL | No se ha pedido el análisis estático o no hay hallazgos |
 | `plan` | Resumen del plan y sus pasos importantes (como mucho 6) | Nodos del plan (como mucho 15: los primeros, los que tienen recomendación y el más lento), modo y el nodo donde se va el tiempo (o el coste) | No hay plan |
 | `recomendaciones` | Explica cada recomendación (R1, R2...) sin cambiarla | Recomendaciones del motor de reglas, con su evidencia y su SQL | El motor de reglas no ha recomendado nada |
-| `opinion` | Malas prácticas que ve el modelo y pglast no ha señalado (como mucho 4) | El SQL y los hallazgos de pglast (para no repetirlos) | El SQL pasa de 4.000 caracteres |
+| `opinion_estatica` | Malas prácticas que ve el modelo y pglast no ha señalado (como mucho 4) | El SQL y los hallazgos de pglast (para no repetirlos) | El SQL pasa de 4.000 caracteres |
 | `opinion_dinamica` | Anomalías que ve el modelo en el plan real además de lo que recomienda el motor de reglas (como mucho 3) | El SQL, los nodos del plan (con el tiempo propio de cada uno) y las recomendaciones del motor (para no repetirlas ni contradecirlas) | El plan no es de EXPLAIN ANALYZE (con estimaciones no hay datos reales que opinar) |
 
 Las tres primeras solo redactan hechos (`confirmada: true`); en las dos opiniones el modelo opina por su cuenta
@@ -662,6 +662,45 @@ Un modelo de 3B redacta con algún fallo (simplifica o generaliza); las comproba
 fragmentos inventados, pero no que una frase sea imprecisa: por eso la WebApp indica de dónde sale cada sección y
 que el texto lo ha generado una IA.
 
+**Parte 7.4, Ollama reescribe la consulta y PostgreSQL lo verifica** (`ia/reescritura.py` y
+`plano_consultas/verificacion.py`). Es la sexta sección de la misma tarea (`reescritura`) y la única en la que el modelo
+escribe SQL. Recibe la consulta, los nombres de sus columnas y sus malas prácticas (pglast y motor de reglas) y propone
+una versión reescrita (`{"sql", "cambios"}`). **Solo se muestra si PostgreSQL demuestra que devuelve lo mismo**:
+
+1. pglast, sin tocar la BBDD: una sola consulta de lectura (SELECT, sin `INTO`), sin escrituras, `FOR UPDATE` ni
+   funciones con efectos o volátiles (`random()`, `clock_timestamp()`...), que conserve el ORDER BY de la original
+   (EXCEPT no ve el orden; da igual el alias), que no añada malas prácticas y que no sea la misma consulta (mismo
+   fingerprint: entonces «no propone ninguna reescritura»);
+2. PostgreSQL, en una transacción de solo lectura con tiempo máximo y ROLLBACK (como EXPLAIN ANALYZE):
+   - mismas columnas: `SELECT * FROM (consulta) LIMIT 0` de las dos, con los mismos nombres y tipos en el mismo orden;
+   - mismas filas: `A EXCEPT ALL B` y `B EXCEPT ALL A` vacías. Con `ALL` cuentan las repetidas (un `DISTINCT` que
+     pierde duplicados no pasa). Cada consulta se ejecuta una sola vez (CTE `MATERIALIZED`);
+3. si no cuadra, se le dice al modelo por qué («le faltan 3 fila(s) de la original», el error de PostgreSQL...) y
+   tiene una oportunidad más (`MAX_INTENTOS = 2`). Lo que no puede arreglar (tiempo máximo, conexión, columnas
+   `json` o `xml` que no se pueden comparar) no se reintenta.
+
+La verificada se ejecuta con EXPLAIN ANALYZE para dar su tiempo junto al de la original (una ejecución de cada una:
+orientativo; si es más lenta, se avisa). De los «cambios» del modelo se quitan los que no son cambios del SQL (crear
+índices, ANALYZE, work_mem).
+
+Se omite si no hay plan de EXPLAIN ANALYZE en solo lectura (hace falta «Permitir EXPLAIN ANALYZE»: verificar es
+ejecutar las dos consultas), si no es un SELECT (verificar un DML obligaría a ejecutarlo), si usa funciones volátiles,
+si tiene LIMIT u OFFSET sin ORDER BY (qué filas devuelve no está determinado) o si el SQL pasa de 4.000 caracteres.
+
+Verificada quiere decir **mismo resultado con los datos actuales, no equivalente siempre**: `NOT IN` y `NOT EXISTS`,
+por ejemplo, solo se diferencian si hay NULL. Si ahora ninguna de las dos devuelve filas, la sección avisa de que la
+comprobación dice poco.
+
+```json
+{"seccion": "reescritura", "titulo": "Consulta reescrita por la IA", "confirmada": true, "estado": "hecha",
+ "descartados": 0, "items": [{"titulo": "Consulta reescrita",
+   "sql": "SELECT p.id_pedido\n     , COALESCE(sum(d.cantidad)\n              , 0) AS unidades\nFROM pedidos AS p\n     LEFT JOIN detalle_pedido AS d ON p.id_pedido = d.id_pedido\nGROUP BY p.id_pedido",
+   "cambios": ["Usé un LEFT JOIN para asegurarme de que todos los pedidos sean incluidos, incluso si no tienen detalles asociados."],
+   "resueltos": [], "texto": "Verificada: devuelve lo mismo que la original con los datos actuales (100.000 fila(s), 2 columna(s) con los mismos nombres y tipos).",
+   "sugerencia": "Tiempo de ejecución: 412,962 ms la original y 63,525 ms la reescrita (una ejecución de cada una: orientativo).",
+   "verificacion": {"filas": 100000, "columnas": 2, "tiempo_original_ms": 412.962, "tiempo_reescrita_ms": 63.525}}]}
+```
+
 **Parte 1, BBDD objetivo** (`plano_consultas/entrada.py`). Sin `bbdd` solo se podrá hacer el análisis estático y
 no se conecta al servidor. Con `bbdd`, la API comprueba que:
 
@@ -682,7 +721,9 @@ pytest
 Los tests de `test_creacion.py` que necesitan PostgreSQL se saltan si no está arrancado
 (`docker compose up -d`); crean BBDD `test_...` y las borran al terminar.
 
-Los de `test_ia.py` (parte 7.2) y `test_ia_redaccion.py` (parte 7.3) usan un Ollama falso
-(`httpx.MockTransport`, que en la 7.3 responde según la sección pedida): no necesitan Ollama ni GPU. Los últimos de
+Los de `test_ia.py` (parte 7.2), `test_ia_redaccion.py` (parte 7.3) y `test_ia_reescritura.py` (parte 7.4) usan un
+Ollama falso (`httpx.MockTransport`, que responde según la sección pedida): no necesitan Ollama ni GPU. Los de la
+comparación de la 7.4 usan la BBDD de pruebas de la parte 5 y comprueban que nunca modifica nada (ni con una función
+que borra filas: la transacción es de solo lectura). Los últimos de
 cada fichero usan el Ollama de verdad (`OLLAMA_URL`, por defecto `http://127.0.0.1:11434`) y se saltan si no está
 arrancado o no tiene el modelo.

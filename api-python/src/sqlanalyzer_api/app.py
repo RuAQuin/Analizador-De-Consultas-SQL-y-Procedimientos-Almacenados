@@ -702,8 +702,10 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
                         estatico.hallazgos if peticion.estatico else None) if destino.valido else []
     recomendaciones = [RecomendacionDto(**vars(r)) for r in reglas]
     # Parte 7.3. La IA redacta en segundo plano: el análisis se devuelve ya.
+    # Parte 7.4: con la BBDD objetivo y la conexión, para verificar la reescritura.
     tarea_ia = _tarea_ia(Hechos(sql=peticion.sql, hallazgos=estatico.hallazgos if peticion.estatico else None,
-                                plan=obtenido, recomendaciones=reglas), cliente_ia, tareas) \
+                                plan=obtenido, recomendaciones=reglas, bbdd=destino.bbdd, conexion=con),
+                         cliente_ia, tareas) \
         if peticion.ia and destino.valido else None
     # Resultado del análisis.
     return RespuestaConsulta(valido=destino.valido, errores=_errores(destino.errores), tipo=peticion.tipo,

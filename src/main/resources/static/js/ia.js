@@ -1,8 +1,9 @@
 // Partes 7.2 y 7.3 del módulo 2: panel «Análisis con IA (Ollama)».
 // La API redacta el análisis en segundo plano; la página del análisis ya se ha mostrado. Cada CADA ms se pregunta
 // a la WebApp cómo va (pendiente en la cola, en curso, hecha o error) hasta que termina, como el reloj de la carga.
-// 7.3: el resultado trae cuatro secciones (legibilidad, plan, recomendaciones y opinión estática); cada una se pinta
-// en cuanto está redactada, sin esperar a las demás. Todo se escribe con textContent: el texto del modelo nunca se
+// 7.3: el resultado trae las secciones (legibilidad, plan, recomendaciones y opiniones estática y dinámica); cada
+// una se pinta en cuanto está redactada, sin esperar a las demás. 7.4: la reescritura trae además el SQL, la lista de
+// cambios y las malas prácticas que resuelve. Todo se escribe con textContent: el texto del modelo nunca se
 // interpreta como HTML.
 (function () {
     "use strict";
@@ -53,19 +54,41 @@
         }
         titulo.appendChild(elemento(i.codigo ? "span" : "strong", i.codigo ? "code" : null, i.titulo));
         div.appendChild(titulo);
+        // 7.4: consulta reescrita (verificada) y sus cambios.
+        if (i.sql) {
+            div.appendChild(elemento("pre", "code-block", i.sql));
+        }
+        if (i.cambios && i.cambios.length) {
+            const lista = elemento("ul");
+            i.cambios.forEach(function (c) {
+                lista.appendChild(elemento("li", null, c));
+            });
+            div.appendChild(lista);
+        }
         div.appendChild(elemento("p", null, i.texto));
+        if (i.resueltos && i.resueltos.length) {
+            div.appendChild(elemento("p", "muted", "Ya no tiene: " + i.resueltos.join("; ") + "."));
+        }
         if (i.sugerencia) {
             div.appendChild(elemento("p", "muted", "→ " + i.sugerencia));
         }
         return div;
     }
 
+    // Hechos confirmados, opinión de la IA o (7.4) reescritura verificada por PostgreSQL.
+    function etiqueta(s) {
+        if (s.seccion === "reescritura") {
+            return elemento("span", "etiqueta etiqueta-info", "Solo se muestra si PostgreSQL la verifica");
+        }
+        return elemento("span", "etiqueta " + (s.confirmada ? "etiqueta-info" : "etiqueta-aviso"),
+            s.confirmada ? "Redacta hechos confirmados" : "No confirmada");
+    }
+
     // Una sección: título, si son hechos confirmados o la opinión de la IA, de dónde salen y su contenido o su estado.
     function seccion(s) {
         const div = elemento("div", "ia-seccion");
         const titulo = elemento("p", "panel-subtitle", s.titulo + " ");
-        titulo.appendChild(elemento("span", "etiqueta " + (s.confirmada ? "etiqueta-info" : "etiqueta-aviso"),
-            s.confirmada ? "Redacta hechos confirmados" : "No confirmada"));
+        titulo.appendChild(etiqueta(s));
         div.appendChild(titulo);
         div.appendChild(elemento("p", "muted", s.fuente));
         if (s.estado === "pendiente") {
@@ -85,7 +108,9 @@
             });
             if (s.descartados > 0) {
                 div.appendChild(elemento("p", "muted", "Se han descartado " + s.descartados
-                    + " texto(s) de la IA que no cuadraban con los hechos."));
+                    + (s.seccion === "reescritura"
+                    ? " propuesta(s) de la IA que no devolvían lo mismo que la original."
+                    : " texto(s) de la IA que no cuadraban con los hechos.")));
             }
         }
         return div;

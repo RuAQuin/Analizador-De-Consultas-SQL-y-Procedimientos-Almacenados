@@ -610,6 +610,7 @@ class AnalisisTests {
            .andExpect(content().string(containsString("Esperando a Ollama…")))
            .andExpect(content().string(containsString("la opinión estática es suya y no está confirmada")))
            .andExpect(content().string(containsString("pero nunca contradice al motor de reglas")))
+           .andExpect(content().string(containsString("La consulta reescrita solo se muestra si PostgreSQL verifica")))
            .andExpect(content().string(containsString("/js/ia.js")));
         // ia.js pregunta por la tarea con la misma sesión: la WebApp la reenvía a la API.
         var seccion = Map.<String, Object>of("seccion", "legibilidad", "titulo", "Explicación de las malas prácticas",

@@ -237,10 +237,12 @@
                 IA no disponible: Ollama no responde. El resto del análisis no depende de ella.</div>
             <div th:if="${form.redactarIa and tareaIa != null and !tareaIa.terminada()}"
                  th:attr="data-tarea-ia=@{/analisis/ia/{id}(id=${tareaIa.id})}">
-                <!-- Parte 7.3: ia.js pinta aquí las secciones (legibilidad, plan, recomendaciones y opiniones) según llegan. -->
+                <!-- Partes 7.3 y 7.4: ia.js pinta aquí las secciones (legibilidad, plan, recomendaciones, opiniones y
+                     reescritura) según llegan. -->
                 <p class="muted">La IA redacta los hechos que ya han obtenido pglast, EXPLAIN y el motor de reglas;
                     la opinión estática es suya y no está confirmada. La opinión dinámica (solo con EXPLAIN ANALYZE)
-                    tampoco, pero nunca contradice al motor de reglas. Lo que no cuadra con los hechos se descarta.</p>
+                    tampoco, pero nunca contradice al motor de reglas. Lo que no cuadra con los hechos se descarta.
+                    La consulta reescrita solo se muestra si PostgreSQL verifica que devuelve lo mismo.</p>
                 <p class="muted ia-estado">Esperando a Ollama…</p>
                 <div class="ia-secciones"></div>
                 <p class="muted ia-fuente" hidden></p>

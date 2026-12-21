@@ -10,7 +10,8 @@ from .estatico import Estatico, Hallazgo, analizar_estatico
 from .clasificacion import Clasificacion, aviso_tipo, categoria, clasificar
 from .plan import NodoPlan, Plan, parametros, plan_generico, plan_real
 from .reglas import Recomendacion, recomendar
+from .verificacion import Columna, Comparacion, columnas, comparar
 
-__all__ = ["MAX_SQL", "Clasificacion", "Destino", "Estatico", "Hallazgo", "NodoPlan", "Parseo", "Plan", "Recomendacion",
+__all__ = ["MAX_SQL", "Clasificacion", "Columna", "Comparacion", "columnas", "comparar", "Destino", "Estatico", "Hallazgo", "NodoPlan", "Parseo", "Plan", "Recomendacion",
            "analizar_estatico", "aviso_tipo", "categoria", "clasificar", "marca_error", "parametros", "parsear",
            "plan_generico", "plan_real", "recomendar", "revisar_destino"]

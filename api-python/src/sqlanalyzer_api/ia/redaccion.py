@@ -16,16 +16,21 @@ publica en cuanto está (resultado parcial de la tarea). Lo que escribe el model
 - en la opinión estática, el fragmento que señala debe estar literalmente en el SQL y no repetir un hallazgo de pglast;
 - en la opinión dinámica, el nodo y el dato en que se basa deben existir, y no puede repetir ni contradecir una
   recomendación del motor de reglas.
+
+La sexta sección, la reescritura de la consulta, es de la parte 7.4 (``reescritura.py``): la única en la que el modelo
+escribe SQL, que PostgreSQL verifica antes de mostrarlo.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ..plano_consultas import Hallazgo, Plan, Recomendacion
+from ..plano_datos import Conexion
+from . import reescritura
 from .ollama import ClienteOllama, IaNoDisponible, RespuestaInvalida
 
 # Límites de lo que se envía al modelo (su contexto es de 8192 tokens) y de lo que se le pide.
@@ -51,6 +56,7 @@ PLAN = "plan"
 RECOMENDACIONES = "recomendaciones"
 OPINION = "opinion"
 OPINION_DINAMICA = "opinion_dinamica"
+REESCRITURA = "reescritura"
 # Las secciones en las que el modelo opina por su cuenta (no confirmadas).
 _OPINIONES = (OPINION, OPINION_DINAMICA)
 
@@ -61,6 +67,7 @@ _TITULOS = {
     RECOMENDACIONES: "Recomendaciones explicadas",
     OPINION: "Opinión estática de la IA",
     OPINION_DINAMICA: "Opinión dinámica de la IA",
+    REESCRITURA: "Consulta reescrita por la IA",
 }
 # De dónde salen los datos.
 _FUENTES = {
@@ -69,6 +76,8 @@ _FUENTES = {
     OPINION: "Opinión del modelo sobre el SQL: no la confirma pglast",
     OPINION_DINAMICA: "Opinión del modelo sobre el plan de EXPLAIN ANALYZE: no la confirma el motor de reglas, "
                       "pero nunca lo contradice",
+    REESCRITURA: "La escribe el modelo y la verifica PostgreSQL: mismas columnas y mismas filas que la original "
+                 "con los datos actuales (no se muestra si no)",
 }
 # Qué significa cada modo de EXPLAIN.
 _MODOS = {
@@ -103,6 +112,9 @@ class Hechos:
     plan: Plan | None
     # Recomendaciones del motor de reglas (parte 7.1).
     recomendaciones: list[Recomendacion]
+    # Parte 7.4. BBDD objetivo y conexión: para verificar la reescritura (el modelo no las recibe).
+    bbdd: str | None = None
+    conexion: Conexion | None = field(default=None, repr=False, compare=False)
 
     # Dice si un plan es utilizable.
     @property
@@ -113,7 +125,7 @@ class Hechos:
 # --- Tarea de IA del análisis ---
 
 def secciones(hechos: Hechos) -> list[dict[str, Any]]:
-    """Las cinco secciones: «pendiente» las que tienen hechos que redactar y «omitida» (con el motivo) las demás."""
+    """Las seis secciones: «pendiente» las que tienen hechos que redactar y «omitida» (con el motivo) las demás."""
     # Nota: SECCION = None --> No hay motivo para omitir esta sección. None --> Estado «pendiente».
     if hechos.hallazgos is None:
         sin_hallazgos = "No se ha pedido el análisis estático."
@@ -129,6 +141,8 @@ def secciones(hechos: Hechos) -> list[dict[str, Any]]:
                           None if hechos.plan.modo == "ANALYZE" else
                           "Solo se opina sobre el plan con EXPLAIN ANALYZE (datos reales); este plan es de "
                           "estimaciones.", # Solo se hace con un plan de EXPLAIN ANALYZE
+        REESCRITURA: (f"El SQL es demasiado largo para el modelo (más de {MAX_SQL:,} caracteres).".replace(",", ".")
+                      if len(hechos.sql) > MAX_SQL else reescritura.motivo(hechos)), # Parte 7.4.
     }
     modo = hechos.plan.modo if hechos.hay_plan else "EXPLAIN"
     # Texto de fuente de la sección del plan según el modo.
@@ -138,7 +152,7 @@ def secciones(hechos: Hechos) -> list[dict[str, Any]]:
     return [{"seccion": s, "titulo": _TITULOS[s], "fuente": _FUENTES.get(s, fuente_plan),
              "confirmada": s not in _OPINIONES, "estado": "omitida" if motivos[s] else "pendiente",
              "motivo": motivos[s], "resumen": None, "items": [], "descartados": 0, "error": None}
-            for s in (LEGIBILIDAD, PLAN, RECOMENDACIONES, OPINION, OPINION_DINAMICA)]
+            for s in (LEGIBILIDAD, PLAN, RECOMENDACIONES, OPINION, OPINION_DINAMICA, REESCRITURA)]
 
 
 def redactar(cliente: ClienteOllama, hechos: Hechos,
@@ -426,7 +440,7 @@ def _opinion_dinamica(cliente: ClienteOllama, hechos: Hechos):
 
 # Asocia cada sección a su función.
 _REDACTORES = {LEGIBILIDAD: _legibilidad, PLAN: _plan, RECOMENDACIONES: _recomendaciones, OPINION: _opinion,
-               OPINION_DINAMICA: _opinion_dinamica}
+               OPINION_DINAMICA: _opinion_dinamica, REESCRITURA: reescritura.reescribir}
 
 # Mensaje de error que se usa cuando no se salva nada de la respuesta.
 _NO_CUADRA = "Lo que ha escrito la IA no cuadra con los hechos del análisis: no se muestra"
