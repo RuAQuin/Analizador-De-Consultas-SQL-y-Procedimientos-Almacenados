@@ -6,7 +6,7 @@ import es.tfg.sqlanalyzer.api.ApiPythonClient;
 import es.tfg.sqlanalyzer.api.ErrorDdl;
 import es.tfg.sqlanalyzer.api.TareaIa;
 import es.tfg.sqlanalyzer.form.AnalisisForm;
-import es.tfg.sqlanalyzer.service.PermisosBbdd;
+import es.tfg.sqlanalyzer.service.BbddsObjetivo;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -41,13 +41,13 @@ public class AnalisisController {
     private static final int MAX_TAREAS_IA = 20;
 
     private final ApiPythonClient api;
-    // Qué BBDD puede usar el usuario conectado (USUARIO: solo las suyas).
-    private final PermisosBbdd permisos;
+    // BBDD objetivo que puede elegir el usuario conectado (USUARIO: solo las suyas).
+    private final BbddsObjetivo bbddsObjetivo;
 
-    // Constructor que inyecta el cliente de la API y el servicio de permisos de BBDD.
-    public AnalisisController(ApiPythonClient api, PermisosBbdd permisos) {
+    // Constructor que inyecta el cliente de la API y las BBDD objetivo del usuario.
+    public AnalisisController(ApiPythonClient api, BbddsObjetivo bbddsObjetivo) {
         this.api = api;
-        this.permisos = permisos;
+        this.bbddsObjetivo = bbddsObjetivo;
     }
 
     @ModelAttribute("activePage")
@@ -160,17 +160,10 @@ public class AnalisisController {
         return ids;
     }
 
-    // BBDD objetivo que puede elegir el usuario: las del registro del módulo 1 (paso 8) que están en el servidor de
-    // la aplicación (de las restauradas en otro equipo no se guarda la contraseña), que siguen existiendo y que el
-    // usuario puede usar (ADMIN y ANALYST, todas; USUARIO, solo las suyas).
+    // BBDD objetivo que puede elegir el usuario (BbddsObjetivo). Si la API no responde, ninguna y el error.
     private List<String> bbddsObjetivo(Model model) {
         try {
-            return api.listarRegistro().stream()
-                    .filter(r -> !StringUtils.hasText(r.servidor())) // Solo las del servidor de la aplicación (no las restauradas en otro equipo).
-                    .filter(r -> Boolean.TRUE.equals(r.existe())) // Solo las que siguen existiendo (no se borró la BBDD del servidor).
-                    .filter(r -> permisos.puedeUsar(r.nombre())) // Solo las que el usuario puede usar (ADMIN y ANALYST, todas; USUARIO, solo las suyas).
-                    .map(r -> r.nombre()) 
-                    .toList(); // Devuelve la lista de nombres de BBDD objetivo que puede elegir el usuario.
+            return bbddsObjetivo.listar();
         } catch (ApiNoDisponibleException e) {
             model.addAttribute("error", "No se han podido leer las BBDD objetivo: " + e.getMessage());
             return List.of();

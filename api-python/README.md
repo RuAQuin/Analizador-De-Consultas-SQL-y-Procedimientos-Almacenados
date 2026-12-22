@@ -2,7 +2,8 @@
 
 API REST (FastAPI) que consume la WebApp Spring Boot. Implementa el Módulo 1
 (generación de BBDD, `plano_datos/`) paso a paso según el esquema funcional, y empieza el Módulo 2
-(análisis de consultas, `plano_consultas/`).
+(análisis de consultas, `plano_consultas/`). Lo del Módulo 3 (logs JPA/Hibernate) irá en su propio plano,
+`plano_logs/`.
 
 | Paso | Estado |
 |------|--------|
@@ -748,6 +749,21 @@ no se conecta al servidor. Con `bbdd`, la API comprueba que:
 
 Así la API solo analiza BBDD generadas en el módulo 1, aunque alguien la llame sin pasar por la WebApp (que
 además solo ofrece a cada usuario las suyas).
+
+## Módulo 3: logs JPA/Hibernate
+
+Plano de logs (`plano_logs/`), separado de los otros dos. Se hace punto por punto siguiendo los pasos del esquema:
+
+| Punto | Dónde | Estado |
+|-------|-------|--------|
+| 3.1. Carga del `.txt` con la BBDD objetivo y los análisis estático y dinámico | WebApp | Hecho |
+| 3.2. Búsqueda de las consultas: entradas `Hibernate:` y sus valores (`?` → valor o `$n`) | API (`plano_logs/`) | Pendiente |
+| 3.3. Análisis de cada consulta distinta con el del módulo 2 | API (`plano_logs/`) | Pendiente |
+| 3.4. Almacenamiento de los análisis (ver, descargar y borrar) | WebApp (H2) | Pendiente |
+| 3.5. Log del módulo 2: cada consulta analizada, con el formato de Hibernate | WebApp | Pendiente |
+
+El punto 3.1 no usa la API: la WebApp valida el fichero, lo lee y lo guarda en la sesión con sus opciones (ver el
+[README de la WebApp](../README.md#módulo-3-logs-jpahibernate)).
 
 ## Tests
 

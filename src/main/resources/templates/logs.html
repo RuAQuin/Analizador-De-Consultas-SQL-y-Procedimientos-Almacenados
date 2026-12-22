@@ -20,8 +20,54 @@
                 <span class="dropzone-title">Selecciona el fichero de logs</span>
                 <span class="muted">Formato .txt · máximo 20 MB</span>
             </label>
+            <!-- Punto 3.1: con qué se analizarán sus consultas (BBDD objetivo y análisis estático y dinámico, como en el módulo 2). -->
+            <div class="row">
+                <label class="field field-sm">
+                    <span>Base de datos objetivo</span>
+                    <select name="bbdd">
+                        <option value="">Ninguna (solo análisis estático)</option>
+                        <option th:each="b : ${bbdds}" th:value="${b}" th:text="${b}"
+                                th:selected="${log != null and log.bbdd == b}">tienda_demo</option>
+                    </select>
+                    <small class="muted" th:if="${bbdds != null and #lists.isEmpty(bbdds)}">
+                        No tienes BBDD objetivo: genera y exporta una en <a th:href="@{/bbdd}">Creación de BBDD</a>.
+                    </small>
+                </label>
+                <label class="check">
+                    <input type="checkbox" name="estatico" value="true" th:checked="${log == null or log.estatico}">
+                    <span>Análisis estático (pglast)</span>
+                </label>
+                <label class="check">
+                    <input type="checkbox" name="analyze" value="true" th:checked="${log == null or log.analyze}">
+                    <span>Análisis dinámico (EXPLAIN)</span>
+                </label>
+            </div>
             <button type="submit" class="btn btn-primary">Cargar y analizar</button>
         </form>
+
+        <!-- Punto 3.1: el fichero cargado (en la sesión), con las opciones elegidas y sus primeras líneas. -->
+        <section class="panel" th:if="${log != null}">
+            <h2 class="panel-title">Fichero cargado</h2>
+            <dl class="resumen">
+                <dt>Fichero</dt>
+                <dd class="code" th:text="${log.nombre}">app.txt</dd>
+                <dt>Tamaño</dt>
+                <dd th:text="|${log.tamano()} · ${log.lineas} líneas|">12 KB · 340 líneas</dd>
+                <dt>Base de datos objetivo</dt>
+                <dd th:text="${log.bbdd != null} ? ${log.bbdd} : 'Ninguna (solo análisis estático)'">cuatro_dmb</dd>
+                <dt>Análisis estático</dt>
+                <dd th:text="${log.estatico} ? 'Sí (pglast)' : 'No'">Sí (pglast)</dd>
+                <dt>Análisis dinámico</dt>
+                <dd th:text="${log.analyze} ? 'Sí (EXPLAIN)' : 'No'">Sí (EXPLAIN)</dd>
+                <dt>Cargado</dt>
+                <dd th:text="${#temporals.format(log.cargado, 'dd/MM/yyyy HH:mm:ss')}">22/12/2026 12:00:00</dd>
+            </dl>
+            <h3>Primeras líneas</h3>
+            <pre class="code-block" th:text="${log.vistaPrevia()}">Hibernate: select ...</pre>
+            <form th:action="@{/logs/quitar}" method="post">
+                <button type="submit" class="btn">Quitar fichero</button>
+            </form>
+        </section>
 
         <section class="panel">
             <h2 class="panel-title">Consultas encontradas</h2>
