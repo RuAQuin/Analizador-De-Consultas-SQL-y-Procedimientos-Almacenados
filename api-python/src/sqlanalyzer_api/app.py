@@ -487,7 +487,8 @@ class PeticionConsulta(BaseModel):
     formatear: bool = True
     # Hacer el análisis estático con pglast (parte 3).
     estatico: bool = True
-    # Parte 6: permitir EXPLAIN ANALYZE (ejecuta la consulta y la deshace). False: solo el plan estimado.
+    # Análisis dinámico (partes 5 y 6): EXPLAIN ANALYZE, que ejecuta la consulta y la deshace, o el plan genérico si
+    # tiene parámetros. False: ningún plan, solo el análisis estático.
     analyze: bool = True
     # Parte 7.3: que la IA local (Ollama) redacte el análisis en segundo plano (tarea_ia en la respuesta).
     ia: bool = False
@@ -701,7 +702,8 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     Parte 1: comprueba la BBDD objetivo (registrada en el módulo 1 y existente). Parte 4: ¿SELECT o DML? Si lo es
     y hay BBDD objetivo, se hará EXPLAIN; si no, solo análisis estático. Parte 5: si tiene parámetros ($1...),
     EXPLAIN (GENERIC_PLAN) en la BBDD objetivo, sin ejecutarla. Parte 6: sin parámetros, EXPLAIN (ANALYZE, BUFFERS),
-    que la ejecuta y siempre la deshace (o solo EXPLAIN si no se permite o tiene efectos que no se deshacen).
+    que la ejecuta y siempre la deshace (o solo EXPLAIN si tiene efectos que no se deshacen).
+    Sin análisis dinámico (analyze=false), ningún plan: solo análisis estático.
 
     Parte 7.1: el motor de reglas cruza los hallazgos estáticos con el plan y devuelve las recomendaciones (sin
     conectarse a la BBDD ni cambiar nada: el usuario decide).
@@ -728,6 +730,11 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     destino = revisar_destino(peticion.bbdd, con)
     # ¿SELECT o DML? Con la BBDD comprobada: si no es válida, no hay dónde ejecutar EXPLAIN.
     clasificacion = clasificar(parseo.sentencia.stmt, destino.bbdd)
+    # Sin análisis dinámico: ni EXPLAIN ANALYZE ni plan genérico, solo el análisis estático.
+    if clasificacion.explain and not peticion.analyze:
+        clasificacion = replace(clasificacion, explain=False,
+                                motivo=f"{clasificacion.categoria}: «Análisis dinámico (EXPLAIN)» está desmarcado: "
+                                       "solo análisis estático")
     # Aviso si el tipo elegido (consulta o procedimiento) no coincide con la sentencia.
     aviso = aviso_tipo(parseo.sentencia.stmt, peticion.tipo)
     # Se añade el aviso de error de tipo.
@@ -738,10 +745,9 @@ def analizar_consulta(peticion: PeticionConsulta, con: Conexion = Depends(conexi
     if clasificacion.explain and numeros:
         obtenido = plan_generico(peticion.sql, numeros, destino.bbdd, destino.version, con)
     # Parte 6. Sin parámetros, tiene sus valores: EXPLAIN (ANALYZE, BUFFERS), que la ejecuta y la deshace (o solo
-    # EXPLAIN si el usuario no lo permite o tiene efectos que el ROLLBACK no deshace).
+    # EXPLAIN si tiene efectos que el ROLLBACK no deshace).
     elif clasificacion.explain:
-        obtenido = plan_real(peticion.sql, parseo.sentencia.stmt, clasificacion.categoria, peticion.analyze,
-                             destino.bbdd, con)
+        obtenido = plan_real(peticion.sql, parseo.sentencia.stmt, clasificacion.categoria, destino.bbdd, con)
     plan = _plan(peticion.sql, obtenido) if obtenido else None
     # Parte 7.1. Motor de reglas: plan + parámetros + hallazgos estáticos (si se ha pedido el análisis estático).
     reglas = recomendar(obtenido, numeros, clasificacion.categoria,
@@ -789,9 +795,9 @@ def _rutina(r: Rutina, peticion: PeticionConsulta, con: Conexion, cliente_ia: Cl
             cuales = ", ".join(f"${i} = {v}" for i, v in enumerate(s.variables, 1))
             aviso = (f"No hay ninguna llamada (CALL) que dé valores a sus parámetros: se analiza como consulta "
                      f"parametrizada ({cuales}), con su plan genérico y sin ejecutarla." if not con_valores else
-                     f"La llamada no da valor a {', '.join(s.variables)} (variable de la rutina o argumento que no "
-                     f"es constante): se analiza como consulta parametrizada ({cuales}), con su plan genérico y sin "
-                     "ejecutarla.")
+                     f"La llamada no da valor a {', '.join(s.variables)} (variable de la rutina, argumento que no "
+                     f"es constante o parámetro que la rutina modifica): se analiza como consulta parametrizada "
+                     f"({cuales}), con su plan genérico y sin ejecutarla.")
         sentencias.append(SentenciaRutinaDto(linea=s.linea, sql=s.sql, analizada=s.analizada, variables=s.variables,
                                              valores=s.valores, aviso=aviso,
                                              # Se usa el analizar_consulta de las consultas normales.

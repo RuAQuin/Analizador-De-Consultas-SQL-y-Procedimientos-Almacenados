@@ -63,7 +63,7 @@ def propuesta(sql="select id, nombre from a order by id", cambios=("Escribe las 
 @pytest.mark.parametrize("h, esperado", [
     (hechos(bbdd=None, conexion=None), "No hay plan de la BBDD objetivo"),
     (hechos(p=Plan("ANALYZE", error="falla")), "No hay plan de la BBDD objetivo"),
-    (hechos(p=plan("EXPLAIN")), "«Permitir EXPLAIN ANALYZE»"),
+    (hechos(p=plan("EXPLAIN")), "«Análisis dinámico (EXPLAIN)»"),
     (hechos(p=plan(solo_lectura=False)), "Solo se reescriben consultas de lectura"),
     (hechos("select random(), id from a"), "Usa random()"),
     (hechos("select * from a limit 5"), "LIMIT u OFFSET sin ORDER BY"),
@@ -250,7 +250,7 @@ def test_comparar_nunca_modifica_nada(con_b):
 def test_reescritura_verificada_de_verdad(con_bbdd):
     con, nombre = con_bbdd
     sql = "select * from a where id < 100"
-    p = plan_real(sql, parsear(sql, False).sentencia.stmt, "DQL", True, nombre, con)
+    p = plan_real(sql, parsear(sql, False).sentencia.stmt, "DQL", nombre, con)
     h = Hechos(sql=sql, hallazgos=None, plan=p, recomendaciones=[], bbdd=nombre, conexion=con)
     resumen, items, descartados = reescribir(
         ollama_falso([propuesta("select id, nombre from a where id < 50"),         # Faltan filas.
@@ -284,7 +284,7 @@ def test_ollama_real_reescribe(con_bbdd):
         pytest.skip("Ollama no disponible")
     con, nombre = con_bbdd
     sql = "select * from a where id < 100"
-    p = plan_real(sql, parsear(sql, False).sentencia.stmt, "DQL", True, nombre, con)
+    p = plan_real(sql, parsear(sql, False).sentencia.stmt, "DQL", nombre, con)
     resumen, items, _ = reescribir(c, Hechos(sql=sql, hallazgos=None, plan=p, recomendaciones=[], bbdd=nombre,
                                              conexion=con))
     # El modelo puede no acertar; lo que se muestra, siempre verificado.

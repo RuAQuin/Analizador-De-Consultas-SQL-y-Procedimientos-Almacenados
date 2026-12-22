@@ -101,12 +101,13 @@ def test_cte_con_update_se_deshace(con_bbdd):
 
 
 @postgres
-def test_casilla_desmarcada_solo_plan_estimado(con_bbdd):
+def test_casilla_desmarcada_ningun_plan(con_bbdd):
     con, nombre = con_bbdd
-    r = analizar({"sql": "delete from a", "bbdd": nombre, "analyze": False}, con)
-    plan = r["plan"]
-    assert plan["modo"] == "EXPLAIN" and "desmarcado" in plan["motivo"]
-    assert plan["nodos"] and plan["nodos"][0]["filas_reales"] is None and plan["tiempo_ejecucion"] is None
+    # Sin análisis dinámico: ni EXPLAIN ANALYZE, ni plan estimado, ni plan genérico.
+    for sql in ("delete from a", "select * from a where id = $1"):
+        r = analizar({"sql": sql, "bbdd": nombre, "analyze": False}, con)
+        assert r["valido"] and r["plan"] is None and r["explain"] is False
+        assert "«Análisis dinámico (EXPLAIN)» está desmarcado: solo análisis estático" in r["motivo"]
     assert _intacta(nombre)
 
 

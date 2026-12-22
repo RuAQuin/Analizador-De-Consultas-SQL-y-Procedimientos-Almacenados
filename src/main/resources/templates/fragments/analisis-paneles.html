@@ -36,7 +36,7 @@
                      th:text="${res.motivo}">DDL: ... solo análisis estático</div>
                 <!-- Partes 5 y 6: el plan de ejecución. Con parámetros ($1...), el genérico sin ejecutar la consulta;
                      sin parámetros, el real con EXPLAIN (ANALYZE, BUFFERS), que la ejecuta y la deshace, o el estimado
-                     (EXPLAIN) si no se permite o tiene efectos que el ROLLBACK no deshace. -->
+                     (EXPLAIN) si tiene efectos que el ROLLBACK no deshace. -->
                 <div th:if="${res != null and res.explain and res.plan != null}" th:with="p=${res.plan}">
                     <p class="clasificacion">
                         <span class="etiqueta" th:classappend="${p.modo == 'EXPLAIN'} ? 'etiqueta-info'" th:text="${p.etiqueta()}">EXPLAIN (GENERIC_PLAN)</span>
@@ -45,7 +45,7 @@
                         <span class="muted" th:if="${p.analyze()}"
                               th:text="${p.soloLectura} ? 'Ejecutada en solo lectura y deshecha (ROLLBACK): no se ha modificado nada.' : 'Ejecutada y deshecha (ROLLBACK): ningún cambio se ha guardado.'">
                             Ejecutada y deshecha (ROLLBACK): ningún cambio se ha guardado.</span>
-                        <span class="muted" th:if="${p.modo == 'EXPLAIN'}" th:text="${p.motivo}">«Permitir EXPLAIN ANALYZE» está desmarcado: plan estimado, la consulta no se ha ejecutado.</span>
+                        <span class="muted" th:if="${p.modo == 'EXPLAIN'}" th:text="${p.motivo}">No se ejecuta: usa nextval() (...), y ROLLBACK no lo deshace. Plan estimado, la consulta no se ha ejecutado.</span>
                     </p>
                     <!-- No se ha podido planificar o ejecutar (tabla o columna que no existe...): el error y dónde. -->
                     <div class="alert alert-error" th:if="${p.error != null}" role="alert">

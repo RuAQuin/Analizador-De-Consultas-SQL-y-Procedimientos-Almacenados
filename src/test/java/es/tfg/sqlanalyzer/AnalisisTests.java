@@ -114,10 +114,10 @@ class AnalisisTests {
 
     @Test
     @WithMockUser(username = "pepe", roles = "USUARIO")
-    // La casilla «Permitir EXPLAIN ANALYZE» sustituye a las de Explain Plan y EXPLAIN ANALYZE; viene marcada.
+    // La casilla «Análisis dinámico (EXPLAIN)» sustituye a las de Explain Plan y EXPLAIN ANALYZE; viene marcada.
     void formularioConLaCasillaDeExplainAnalyze() throws Exception {
         mvc.perform(get("/analisis"))
-           .andExpect(content().string(containsString("Permitir EXPLAIN ANALYZE (ejecuta la consulta)")))
+           .andExpect(content().string(containsString("Análisis dinámico (EXPLAIN)")))
            .andExpect(content().string(not(containsString("Explain Plan</span>"))));
     }
 
@@ -711,7 +711,7 @@ class AnalisisTests {
                 .param("bbddDestino", "mia"))
            .andExpect(content().string(containsString("Sentencias del cuerpo · Procedimiento consultar_tabla (plpgsql)")))
            .andExpect(content().string(containsString("Sentencia 1 de 1 · línea 8")))
-           .andExpect(content().string(containsString("Con los valores de la llamada: p_id = 5")))
+           .andExpect(content().string(containsString("Con los valores: p_id = 5")))
            .andExpect(content().string(containsString("SELECT * FROM mi_tabla WHERE id = 5")))
            // Los paneles de una consulta.
            .andExpect(content().string(containsString("Malas prácticas detectadas")))
@@ -752,7 +752,7 @@ class AnalisisTests {
            .andExpect(content().string(containsString("SELECT * FROM mi_tabla WHERE id = $1")))
            .andExpect(content().string(containsString(aviso)))
            .andExpect(content().string(containsString("Plan genérico para cualquier valor de $1: la consulta no se ha ejecutado.")))
-           .andExpect(content().string(not(containsString("Con los valores de la llamada"))));
+           .andExpect(content().string(not(containsString("Con los valores:"))));
     }
 
     @Test

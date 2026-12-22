@@ -712,11 +712,12 @@ def recomendar(plan: Plan | None, numeros: list[int], categoria: str | None,
     # Consulta parametrizada, sin valores --> poner valores para obtener el plan real.
     if numeros and categoria in ("DQL", "DML"):
         lista = ", ".join(f"${n}" for n in numeros)
-        # No hay valores --> Solo se puede ejecutar el plan genérico.
+        # No hay valores --> No se puede ejecutar para obtener el plan real. Vale con y sin análisis dinámico: con él
+        # se obtiene el plan genérico; sin él, ningún plan.
         recomendaciones.append(Recomendacion(
             codigo="PARAMETROS_SIN_VALORES", gravedad=INFO, origen="pglast", confirmada=True,
-            mensaje=f"La consulta tiene parámetros sin valor ({lista}): solo se puede obtener el plan genérico, "
-                    "con estimaciones",
+            mensaje=f"La consulta tiene parámetros sin valor ({lista}): no se puede ejecutar para obtener su plan "
+                    "real",
             recomendacion="Escribe la consulta con valores reales en lugar de los parámetros para ejecutarla con "
                           "EXPLAIN (ANALYZE, BUFFERS) y comparar la estimación con lo que de verdad ocurre"))
     # Si se ejecuta EXPLAIN ANALYZE. Crea el motor con los hallazgos y aplica todas las reglas..

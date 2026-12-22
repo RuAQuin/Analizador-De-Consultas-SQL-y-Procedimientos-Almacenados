@@ -48,7 +48,7 @@
             <fieldset class="checks">
                 <legend>Qué ejecutar</legend>
                 <label class="check"><input type="checkbox" th:field="*{analisisEstatico}"><span>Análisis estático (pglast)</span></label>
-                <label class="check"><input type="checkbox" th:field="*{permitirAnalyze}"><span>Permitir EXPLAIN ANALYZE (ejecuta la consulta)</span></label>
+                <label class="check"><input type="checkbox" th:field="*{permitirAnalyze}"><span>Análisis dinámico (EXPLAIN)</span></label>
                 <label class="check"><input type="checkbox" th:field="*{formatear}"><span>Formatear SQL</span></label>
                 <label class="check"><input type="checkbox" th:field="*{redactarIa}"><span>Redactar con IA local (Ollama)</span></label>
             </fieldset>
@@ -107,8 +107,10 @@
                 <section class="panel results">
                     <h2 class="panel-title"
                         th:text="|Sentencia ${i.count} de ${i.size}${s.linea != null ? ' · línea ' + s.linea : ''}|">Sentencia 1 de 1 · línea 8</h2>
+                    <!-- Los valores puestos en la sentencia: los de la llamada (CALL/SELECT) o, en un DO, los
+                         valores iniciales del DECLARE. Por eso no dice «de la llamada». -->
                     <p th:if="${!#lists.isEmpty(s.valores)}"
-                       th:text="|Con los valores de la llamada: ${s.listaValores()}|">Con los valores de la llamada: p_id = 5</p>
+                       th:text="|Con los valores: ${s.listaValores()}|">Con los valores: p_id = 5</p>
                     <pre class="code-block" th:text="${s.analizada}">SELECT * FROM mi_tabla WHERE id = 5</pre>
                     <div class="alert alert-aviso" th:if="${s.aviso != null}" role="alert" th:text="${s.aviso}">
                         No hay ninguna llamada (CALL) que dé valores a sus parámetros: ...</div>

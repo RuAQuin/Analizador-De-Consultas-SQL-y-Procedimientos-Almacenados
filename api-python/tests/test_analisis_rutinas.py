@@ -83,6 +83,9 @@ def test_bloque_do():
     r = rutina(sql, parsear(sql, False).sentencia.stmt)
     assert (r.tipo, r.nombre) == ("DO", None)
     assert sentencias(sql) == [(4, "SELECT * FROM a WHERE id = 5", [])]
+    # Si el bloque le da otro valor (INTO o :=), no se usa el inicial.
+    sql = "DO $$\nDECLARE n int := 5; m int := 1;\nBEGIN\n  SELECT max(id) INTO n FROM a; m := 2;\n  PERFORM * FROM a WHERE id = n AND x = m;\nEND $$"
+    assert sentencias(sql)[-1] == (5, "SELECT * FROM a WHERE id = $1 AND x = $2", ["n", "m"])
 
 
 def test_columna_que_no_es_variable_no_se_cambia():
@@ -193,6 +196,12 @@ def test_variable_interna_sin_valor_y_parametro_con_valor():
     assert _con_valores(guion) == [("SELECT count(*) FROM t WHERE id = 3 AND n > $1", ["v_n"], ["p_id = 3"])]
 
 
+def test_parametro_que_el_cuerpo_modifica_no_toma_el_valor_de_la_llamada():
+    guion = ("CREATE PROCEDURE p(p_id int, p_x int) LANGUAGE plpgsql AS $$ BEGIN p_id := p_id + 1; "
+             "DELETE FROM t WHERE id = p_id AND x = p_x; END $$;\nCALL p(5, 7);")
+    assert _con_valores(guion) == [("DELETE FROM t WHERE id = $1 AND x = 7", ["p_id"], ["p_x = 7"])]
+
+
 # --- POST /analisis ---
 
 def test_sin_bbdd_solo_el_analisis_estatico_de_cada_sentencia():
@@ -285,11 +294,11 @@ def test_con_call_el_mismo_analisis_que_la_consulta(con_mi_tabla, guion):
 
 
 @postgres
-def test_con_call_sin_permiso_el_plan_estimado(con_mi_tabla):
+def test_con_call_sin_analisis_dinamico_ningun_plan(con_mi_tabla):
     con, nombre = con_mi_tabla
     r = analizar({"sql": GUION_FUNCION, "tipo": "PROCEDIMIENTO", "bbdd": nombre, "analyze": False}, con)
     v = r["rutina"]["sentencias"][0]["analisis"]
-    assert v["plan"]["modo"] == "EXPLAIN" and v["plan"]["nodos"][0]["filas_reales"] is None
+    assert v["plan"] is None and v["explain"] is False
 
 
 @postgres

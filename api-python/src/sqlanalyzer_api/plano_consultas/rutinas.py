@@ -173,16 +173,52 @@ def _plpgsql(sql: str, linea_cuerpo: int) -> tuple[list[tuple[int | None, str]],
     return encontradas, nombres, registros
 
 
+def constante(nodo) -> bool:
+    """¿Es un valor fijo? 5, 'texto', -3, NULL, '2024-01-01'::date. Las expresiones (1+1) y variables no."""
+    # Si es una conversión --> Mira lo que hay dentro.
+    if isinstance(nodo, ast.TypeCast):
+        return constante(nodo.arg)
+    return isinstance(nodo, ast.A_Const)
+
+
+def _cambiadas(funcion: dict) -> set[int]:
+    """Las variables (y parámetros) a las que el cuerpo da otro valor: ``v := ...`` o ``INTO v``. Van por su número:
+    la posición en "datums" del árbol de PL/pgSQL."""
+    cambiadas = set()
+
+    def recorrer(nodo):
+        """Recorre el cuerpo y anota en 'cambiadas' cada variable que recibe otro valor."""
+        if isinstance(nodo, dict):
+            # Asignación: v := ... ("varno" es la variable; si es la 0, el JSON no lo escribe).
+            cambiadas.update([nodo["PLpgSQL_stmt_assign"].get("varno", 0)] if "PLpgSQL_stmt_assign" in nodo else [])
+            # Destino de un INTO (SELECT ... INTO v, FETCH ... INTO v): una fila con las variables que recibe.
+            cambiadas.update(f.get("varno", 0) for f in nodo.get("PLpgSQL_row", {}).get("fields", []))
+            # Sigue por lo que hay dentro.
+            nodo = list(nodo.values())
+        for x in nodo if isinstance(nodo, list) else []:
+            recorrer(x)
+    # Empieza por el BEGIN...END principal.
+    recorrer(funcion.get("action"))
+    return cambiadas
+
+
 def _iniciales(sql: str) -> dict[str, ast.Node]:
-    """Valores iniciales constantes del DECLARE de un DO: ``v_id INTEGER := 5`` → ``{"v_id": 5}``."""
+    """Valores iniciales constantes del DECLARE de un DO: ``v_id INTEGER := 5`` → ``{"v_id": 5}``.
+
+    Si el bloque le da otro valor a la variable (``v_id := 7`` o ``SELECT ... INTO v_id``), su valor inicial no
+    es el que tendrá al ejecutarse la sentencia: no se usa y la variable queda como $n (con su aviso)."""
     iniciales = {}
-    # Los "datums" son las variables que declara el bloque.
-    for datum in json.loads(parse_plpgsql_json(sql))[0]["PLpgSQL_function"].get("datums", []):
+    # El árbol del bloque, como diccionario.
+    funcion = json.loads(parse_plpgsql_json(sql))[0]["PLpgSQL_function"]
+    # Las variables a las que el bloque da otro valor (por su número).
+    cambiadas = _cambiadas(funcion)
+    # Los "datums" son las variables que declara el bloque; su posición es el número que usa "varno".
+    for numero, datum in enumerate(funcion.get("datums", [])):
         variable = datum.get("PLpgSQL_var", {})
         # Texto SQL del valor inicial.
         inicial = variable.get("default_val", {}).get("PLpgSQL_expr", {}).get("query")
-        # Sin valor inicial.
-        if inicial is None:
+        # Sin valor inicial, o el bloque le da otro valor.
+        if inicial is None or numero in cambiadas:
             continue
         try:
             # Se envuelve en un SELECT para obtener su nodo AST.
@@ -190,8 +226,7 @@ def _iniciales(sql: str) -> dict[str, ast.Node]:
         except (ParseError, IndexError, AttributeError):
             # No se puede analizar: se ignora.
             continue
-        # Solo constantes: 5, 'texto', -2, NULL, '2024-01-01'::date.
-        if isinstance(valor.arg if isinstance(valor, ast.TypeCast) else valor, ast.A_Const):
+        if constante(valor):
             # En minúsculas para buscar sin distinguir mayúsculas.
             iniciales[variable["refname"].lower()] = valor
     return iniciales
@@ -255,6 +290,13 @@ def rutina(sql: str, stmt: ast.Node, valores: dict[str, ast.Node] | None = None)
         encontradas, nombres, registros = _plpgsql(sql, linea_cuerpo or 1)
         if linea_cuerpo is None:
             encontradas = [(None, q) for _, q in encontradas]
+        # Un parámetro que el cuerpo modifica (p_id := p_id + 1) ya no vale lo que dio la llamada: queda como $n.
+        if valores:
+            funcion = json.loads(parse_plpgsql_json(sql))[0]["PLpgSQL_function"]
+            datums = funcion.get("datums", [])
+            modificados = {datums[n]["PLpgSQL_var"]["refname"].lower() for n in _cambiadas(funcion)
+                           if n < len(datums) and "PLpgSQL_var" in datums[n]}
+            valores = {k: v for k, v in valores.items() if k not in modificados}
         # Un DO no tiene llamada: sus variables toman el valor inicial del DECLARE.
         if tipo == "DO":
             valores = _iniciales(sql)
@@ -286,4 +328,4 @@ def rutina(sql: str, stmt: ast.Node, valores: dict[str, ast.Node] | None = None)
     return Rutina(tipo, nombre, lenguaje, sentencias[:MAX_SENTENCIAS], omitidas=max(0, len(sentencias) - MAX_SENTENCIAS))
 
 
-__all__ = ["MAX_SENTENCIAS", "Rutina", "SentenciaRutina", "clave", "entrada", "rutina"]
+__all__ = ["MAX_SENTENCIAS", "Rutina", "SentenciaRutina", "clave", "constante", "entrada", "rutina"]

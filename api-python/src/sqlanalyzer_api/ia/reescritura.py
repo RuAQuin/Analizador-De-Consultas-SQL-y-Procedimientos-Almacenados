@@ -92,8 +92,8 @@ def motivo(hechos) -> str | None:
         return "No hay plan de la BBDD objetivo: sin ella no se puede verificar una reescritura."
     # No se ejecutó con EXPLAIN ANALYZE. 
     if hechos.plan.modo != "ANALYZE":
-        return ("Para verificar una reescritura hay que ejecutar las dos consultas: hace falta «Permitir EXPLAIN "
-                "ANALYZE» y que la consulta se pueda ejecutar sin efectos que el ROLLBACK no deshaga.")
+        return ("Para verificar una reescritura hay que ejecutar las dos consultas: hace falta «Análisis "
+                "dinámico (EXPLAIN)» y que la consulta se pueda ejecutar sin efectos que el ROLLBACK no deshaga.")
     # No es solo de lectura. IMPORTANTE: verificar un DML obligaría a ejecutarlo.
     if not hechos.plan.solo_lectura:
         return "Solo se reescriben consultas de lectura (SELECT): verificar un DML obligaría a ejecutarlo."
@@ -256,7 +256,7 @@ def _item(hechos, original: _Original, nuevo: str, parseo, cambios: list[str], c
     resueltos = list(dict.fromkeys(h.mensaje for h in original.hallazgos if h.codigo not in quedan))
 
     # Ejecuta la reescrita con EXPLAIN ANALYZE para comparar tiempos (None si falla).
-    plan = plan_real(nuevo, parseo.sentencia.stmt, "DQL", True, hechos.bbdd, hechos.conexion)
+    plan = plan_real(nuevo, parseo.sentencia.stmt, "DQL", hechos.bbdd, hechos.conexion)
     antes = hechos.plan.tiempo_ejecucion
     despues = plan.tiempo_ejecucion if plan.error is None else None
 

@@ -100,7 +100,8 @@ public class ApiPythonClient {
 
     // Módulo 2: análisis de una consulta o procedimiento sobre la BBDD objetivo «bbdd» (null: solo análisis estático).
     // «estatico»: hacer el análisis estático con pglast. «formatear»: devolver también el SQL formateado con pglast.
-    // «analyze» (parte 6): permitir EXPLAIN ANALYZE, que ejecuta la consulta (y la deshace); false: plan estimado.
+    // «analyze»: análisis dinámico (EXPLAIN ANALYZE, que ejecuta la consulta y la deshace, o plan genérico); false:
+    // ningún plan, solo análisis estático.
     // «ia» (parte 7.3): que la IA local (Ollama) redacte el análisis en segundo plano (tareaIa en la respuesta).
     public AnalisisConsulta analizarConsulta(String sql, String tipo, String bbdd, boolean estatico, boolean formatear,
                                              boolean analyze, boolean ia) {

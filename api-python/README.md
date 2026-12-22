@@ -518,7 +518,7 @@ además en `READ ONLY`: si una función intenta escribir, PostgreSQL da error y 
 
 | Situación | `plan.modo` | ¿Se ejecuta? |
 |-----------|-------------|--------------|
-| `"analyze": false` (casilla «Permitir EXPLAIN ANALYZE» desmarcada) | `EXPLAIN` (plan estimado) | No |
+| `"analyze": false` (casilla «Análisis dinámico (EXPLAIN)» desmarcada) | Ningún plan (ni el genérico de la parte 5): `explain` es `false` y solo hay análisis estático | No |
 | Usa funciones cuyos efectos no deshace el `ROLLBACK`: `nextval()`/`setval()` (las secuencias no vuelven atrás), bloqueos consultivos de sesión, `dblink*`, `lo_import`/`lo_export`, `pg_terminate_backend()`, `pg_stat_reset*()`... | `EXPLAIN` | No |
 | `INSERT`/`MERGE` en una tabla con columnas `serial` o `identity` (su valor por defecto llama a `nextval()`) | `EXPLAIN` | No |
 | Resto | `ANALYZE` | Sí, y se deshace |
@@ -685,7 +685,7 @@ La verificada se ejecuta con EXPLAIN ANALYZE para dar su tiempo junto al de la o
 orientativo; si es más lenta, se avisa). De los «cambios» del modelo se quitan los que no son cambios del SQL (crear
 índices, ANALYZE, work_mem).
 
-Se omite si no hay plan de EXPLAIN ANALYZE en solo lectura (hace falta «Permitir EXPLAIN ANALYZE»: verificar es
+Se omite si no hay plan de EXPLAIN ANALYZE en solo lectura (hace falta «Análisis dinámico (EXPLAIN)»: verificar es
 ejecutar las dos consultas), si no es un SELECT (verificar un DML obligaría a ejecutarlo), si usa funciones volátiles,
 si tiene LIMIT u OFFSET sin ORDER BY (qué filas devuelve no está determinado) o si el SQL pasa de 4.000 caracteres.
 

@@ -21,7 +21,7 @@ from pglast import ast, parse_sql, split
 from pglast.parser import ParseError
 from pglast.visitors import Visitor
 
-from .rutinas import clave, entrada
+from .rutinas import clave, constante, entrada
 
 # Tipos de sentencia SQL que se permiten después de la definición de la rutina.
 _LLAMADAS = (ast.CallStmt, ast.SelectStmt, ast.FetchStmt, ast.ClosePortalStmt, ast.TransactionStmt)
@@ -74,14 +74,6 @@ class _Llamadas(Visitor):
             self.encontradas.append(node)
 
 
-def _constante(nodo) -> bool:
-    """¿Es un valor fijo? 5, 'texto', -3, NULL, '2024-01-01'::date. Las expresiones (1+1) y variables no."""
-    # Si es una conversión --> Mira lo que hay dentro.
-    if isinstance(nodo, ast.TypeCast):
-        return _constante(nodo.arg)
-    return isinstance(nodo, ast.A_Const)
-
-
 def valores_llamada(guion: Guion, stmt: ast.CreateFunctionStmt) -> dict[str, ast.Node]:
     """Los valores constantes de la primera llamada a la rutina, por parámetro de entrada:
     ``CALL consultar_tabla(5, 'mi_cursor')`` → ``{"p_id": 5, "resultado": 'mi_cursor'}``.
@@ -127,7 +119,7 @@ def valores_llamada(guion: Guion, stmt: ast.CreateFunctionStmt) -> dict[str, ast
         else:
             valor = p.defexpr
         # Guarda solo los valores constantes (la clave en el diccionario).
-        if valor is not None and _constante(valor):
+        if valor is not None and constante(valor):
             valores[clave(p, i)] = valor
     # Devuelve el diccionario de parámetro a valor.
     return valores

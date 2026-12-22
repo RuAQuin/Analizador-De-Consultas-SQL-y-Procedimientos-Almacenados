@@ -14,7 +14,7 @@ disco. EXPLAIN ANALYZE ejecuta de verdad la consulta (también un DELETE), así 
 - lo que el ROLLBACK **no** deshace se detecta antes y entonces no se ejecuta: funciones como ``nextval()``
   (las secuencias no son transaccionales), bloqueos de sesión, ``dblink``... y los INSERT en tablas con columnas
   ``serial``/``identity`` (su valor por defecto llama a ``nextval()``);
-- si el usuario no lo permite (casilla «Permitir EXPLAIN ANALYZE»), solo el plan estimado: ``EXPLAIN``.
+- si el usuario no marca «Análisis dinámico (EXPLAIN)», no se llega aquí: ni EXPLAIN ni plan genérico (app.py).
 
 En todos los casos el plan se pide en JSON y se aplana en una lista de nodos (con su nivel en el árbol).
 """
@@ -366,15 +366,9 @@ def plan_generico(sql: str, numeros: list[int], bbdd: str, version: str | None, 
     return _explain(_GENERIC_PLAN, plan, sql, bbdd, conexion, solo_lectura=True)
 
 
-def plan_real(sql: str, stmt: ast.Node, categoria: str, permitir_analyze: bool, bbdd: str,
-              conexion: Conexion) -> Plan:
+def plan_real(sql: str, stmt: ast.Node, categoria: str, bbdd: str, conexion: Conexion) -> Plan:
     """Parte 6: sin parámetros, EXPLAIN (ANALYZE, BUFFERS) de la consulta en la BBDD objetivo: se ejecuta y se
-    deshace. Sin permiso del usuario o con efectos que el ROLLBACK no deshace, solo EXPLAIN (sin ejecutarla)."""
-    # Sin permiso del usuario --> plan estimado.
-    if not permitir_analyze:
-        return _explain(_EXPLAIN, Plan(EXPLAIN, motivo="«Permitir EXPLAIN ANALYZE» está desmarcado: plan estimado, "
-                                                       "la consulta no se ha ejecutado."),
-                        sql, bbdd, conexion, solo_lectura=True)
+    deshace. Con efectos que el ROLLBACK no deshace, solo EXPLAIN (sin ejecutarla)."""
     efectos = _Efectos()
     efectos(stmt)
     # Funciones cuyos efectos no se deshacen --> plan estimado.

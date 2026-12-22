@@ -28,9 +28,8 @@ public class AnalisisForm {
     // Casilla de verificación para permitir o no el análisis estático (pglast). Por defecto, activada.
     private boolean analisisEstatico = true; 
 
-    // El nivel de EXPLAIN lo decide el sistema (genérico si la consulta tiene parámetros $1, ANALYZE si tiene
-    // valores). Esta casilla solo permite negarse a EXPLAIN ANALYZE, que ejecuta de verdad la consulta.
-    // Si se desactiva, el sistema hace EXPLAIN sin ANALYZE aunque la consulta tenga valores.
+    // «Análisis dinámico (EXPLAIN)». El nivel de EXPLAIN lo decide el sistema (genérico si la consulta tiene
+    // parámetros $1, ANALYZE si tiene valores). Si se desactiva, no se hace ningún EXPLAIN: solo análisis estático.
     private boolean permitirAnalyze = true;
 
     // Casilla de verificación para mostrar o no el SQL formateado. Lo formatea la API con pglast; el SQL se envía tal cual. Por defecto, activada.
