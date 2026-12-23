@@ -64,6 +64,7 @@ uvicorn sqlanalyzer_api.app:app --reload
 | POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (partes 1 a 7.4: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros, EXPLAIN ANALYZE con valores, motor de reglas y, con `ia`, la tarea de IA que lo redacta y propone una reescritura verificada) |
 | GET | `/ia/estado` | Parte 7.2: si Ollama está arrancado, si tiene el modelo y dónde está cargado (GPU o CPU) |
 | GET | `/ia/tareas/{id}` | Partes 7.2 a 7.4: cómo va la tarea de IA (pendiente, en curso, hecha o error) y lo que lleva redactado |
+| POST | `/logs/extraer` | Módulo 3, punto 3.2: busca las consultas de un log JPA/Hibernate (entradas `Hibernate:` y sus valores; `?` → valor o `$n`) |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -757,13 +758,36 @@ Plano de logs (`plano_logs/`), separado de los otros dos. Se hace punto por punt
 | Punto | Dónde | Estado |
 |-------|-------|--------|
 | 3.1. Carga del `.txt` con la BBDD objetivo y los análisis estático y dinámico | WebApp | Hecho |
-| 3.2. Búsqueda de las consultas: entradas `Hibernate:` y sus valores (`?` → valor o `$n`) | API (`plano_logs/`) | Pendiente |
+| 3.2. Búsqueda de las consultas: entradas `Hibernate:` y sus valores (`?` → valor o `$n`) | API (`plano_logs/`) | Hecho |
 | 3.3. Análisis de cada consulta distinta con el del módulo 2 | API (`plano_logs/`) | Pendiente |
 | 3.4. Almacenamiento de los análisis (ver, descargar y borrar) | WebApp (H2) | Pendiente |
-| 3.5. Log del módulo 2: cada consulta analizada, con el formato de Hibernate | WebApp | Pendiente |
 
 El punto 3.1 no usa la API: la WebApp valida el fichero, lo lee y lo guarda en la sesión con sus opciones (ver el
 [README de la WebApp](../README.md#módulo-3-logs-jpahibernate)).
+
+**Punto 3.2, búsqueda de las consultas** (`plano_logs/extraccion.py`). `POST /logs/extraer` recibe
+`{"texto": "..."}` (el log, hasta 20 MB) y responde, sin tocar ninguna BBDD:
+
+```json
+{"total": 2, "consultas": [
+  {"linea": 3, "sql": "select * from clientes c1_0 where c1_0.id_cliente=?",
+   "analizable": "select * from clientes c1_0 where c1_0.id_cliente=42", "valores": ["42"], "parametros": 1},
+  {"linea": 8, "sql": "select count(*) from pedidos p1_0 where p1_0.estado=?",
+   "analizable": "select count(*) from pedidos p1_0 where p1_0.estado=$1", "valores": [], "parametros": 1}]}
+```
+
+- **Entradas:** las líneas con `Hibernate:` (`spring.jpa.show-sql=true`). Con `format_sql`, la consulta sigue en
+  las líneas sangradas, hasta una línea en blanco, una sin sangría u otra entrada; se une en una sola línea. `linea`
+  es la de `Hibernate:`.
+- **Valores:** las líneas de bind que siguen a la consulta, hasta la siguiente entrada: Hibernate 6
+  (`binding parameter (1:INTEGER) <- [5]`, logger `org.hibernate.orm.jdbc.bind` en TRACE) y Hibernate 5
+  (`binding parameter [1] as [INTEGER] - [5]`). Se escriben como literales SQL: los tipos numéricos sin comillas,
+  `BOOLEAN` como `TRUE`/`FALSE`, `null` como `NULL` y el resto entre comillas (con `''` para la comilla). En un lote
+  (la misma posición otra vez) se usan los de la primera ejecución.
+- **`?` → valor o `$n`:** pglast no entiende `?`. Si el log trae el valor de todos, `analizable` lleva los valores
+  (y se podrá ejecutar con EXPLAIN ANALYZE); si falta alguno, cada `?` pasa a `$1, $2...` (plan genérico). Los `?`
+  dentro de cadenas, identificadores entre comillas o comentarios no son parámetros.
+- Como máximo se devuelven 10 000 consultas; `total` dice cuántas hay.
 
 ## Tests
 
@@ -778,6 +802,9 @@ Los de `test_analisis_rutinas.py` (procedimientos) comprueban con la BBDD de pru
 con los valores de la llamada, tiene el mismo análisis que la consulta escrita a mano (EXPLAIN ANALYZE incluido), que
 sin llamada se analiza con parámetros y aviso, y que no queda nada: ni la rutina (no se crea) ni cambios en los datos
 (aunque una sentencia borre filas).
+
+Los de `test_logs_extraccion.py` (módulo 3, punto 3.2) no necesitan PostgreSQL: entradas en una y varias líneas,
+valores de Hibernate 5 y 6, valores que faltan, lotes, `?` que no son parámetros y el límite de consultas.
 
 Los de `test_ia.py` (parte 7.2), `test_ia_redaccion.py` (parte 7.3) y `test_ia_reescritura.py` (parte 7.4) usan un
 Ollama falso (`httpx.MockTransport`, que responde según la sección pedida): no necesitan Ollama ni GPU. Los de la

@@ -1,8 +1,12 @@
 package es.tfg.sqlanalyzer;
 
+import es.tfg.sqlanalyzer.api.ApiNoDisponibleException;
 import es.tfg.sqlanalyzer.api.ApiPythonClient;
+import es.tfg.sqlanalyzer.api.ExtraccionLog;
+import es.tfg.sqlanalyzer.api.ExtraccionLog.ConsultaLog;
 import es.tfg.sqlanalyzer.api.BbddRegistrada;
 import es.tfg.sqlanalyzer.logs.LogCargado;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -21,6 +25,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -28,7 +33,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** Módulo 3, punto 3.1: carga del fichero de logs. */
+/** Módulo 3, puntos 3.1 (carga del fichero de logs) y 3.2 (búsqueda de sus consultas). */
 @SpringBootTest
 @AutoConfigureMockMvc
 @WithMockUser(roles = "ANALYST")
@@ -42,6 +47,15 @@ class LogsTests {
     @MockitoBean
     ApiPythonClient api;
 
+    // Punto 3.2: lo que devuelve la API simulada al buscar las consultas de LOG.
+    private static final ExtraccionLog UNA = new ExtraccionLog(List.of(new ConsultaLog(2,
+            "select * from clientes where id_cliente=?", "select * from clientes where id_cliente=$1", List.of(), 1)), 1);
+
+    @BeforeEach
+    void apiSimulada() {
+        when(api.extraerLog(anyString())).thenReturn(UNA);
+    }
+
     private static MockMultipartFile fichero(byte[] contenido) {
         return new MockMultipartFile("fichero", "app.txt", "text/plain", contenido);
     }
@@ -53,7 +67,7 @@ class LogsTests {
         mvc.perform(multipart("/logs").file(fichero(LOG.getBytes(StandardCharsets.UTF_8)))
                         .param("bbdd", "").param("estatico", "true").param("analyze", "true").session(sesion).with(csrf()))
            .andExpect(redirectedUrl("/logs"))
-           .andExpect(flash().attribute("aviso", "Fichero «app.txt» cargado (1 KB, 2 líneas)."));
+           .andExpect(flash().attribute("aviso", "Fichero «app.txt» cargado (1 KB, 2 líneas): 1 consulta encontrada."));
 
         LogCargado log = (LogCargado) sesion.getAttribute("logCargado");
         assertThat(log.texto()).isEqualTo(LOG);
@@ -67,6 +81,56 @@ class LogsTests {
            .andExpect(content().string(containsString("Sí (pglast)")))
            .andExpect(content().string(containsString("Sí (EXPLAIN)")))
            .andExpect(content().string(containsString("Hibernate: select * from clientes where id_cliente=?")));
+    }
+
+    @Test
+    // Punto 3.2: cada consulta en la tabla con su línea; con los valores del log o como consulta parametrizada.
+    void muestraLasConsultasEncontradas() throws Exception {
+        when(api.extraerLog(LOG)).thenReturn(new ExtraccionLog(List.of(
+                new ConsultaLog(2, "select * from t where id=?", "select * from t where id=5", List.of("5"), 1),
+                new ConsultaLog(7, "select * from t where id=?", "select * from t where id=$1", List.of(), 1),
+                new ConsultaLog(9, "select count(*) from t", "select count(*) from t", List.of(), 0)), 3));
+        MockHttpSession sesion = new MockHttpSession();
+        mvc.perform(multipart("/logs").file(fichero(LOG.getBytes(StandardCharsets.UTF_8))).session(sesion).with(csrf()))
+           .andExpect(flash().attribute("aviso", "Fichero «app.txt» cargado (1 KB, 2 líneas): 3 consultas encontradas."));
+        mvc.perform(get("/logs").session(sesion))
+           .andExpect(content().string(containsString("select * from t where id=5")))
+           .andExpect(content().string(containsString("Con los valores del log: 5")))
+           .andExpect(content().string(containsString("select * from t where id=$1")))
+           .andExpect(content().string(containsString("El log no trae los valores")))
+           .andExpect(content().string(containsString("select count(*) from t")))
+           .andExpect(content().string(not(containsString("Todavía no se ha analizado"))));
+    }
+
+    @Test
+    // Si la API devuelve menos consultas que las encontradas (límite), lo dice.
+    void avisaDelLimite() throws Exception {
+        when(api.extraerLog(anyString())).thenReturn(new ExtraccionLog(List.of(
+                new ConsultaLog(1, "select 1", "select 1", List.of(), 0)), 20000));
+        mvc.perform(multipart("/logs").file(fichero(LOG.getBytes(StandardCharsets.UTF_8))).with(csrf()))
+           .andExpect(flash().attribute("aviso",
+                   "Fichero «app.txt» cargado (1 KB, 2 líneas): 20000 consultas encontradas (se muestran las 1 primeras)."));
+    }
+
+    @Test
+    // Un log sin entradas «Hibernate:».
+    void logSinConsultas() throws Exception {
+        when(api.extraerLog(anyString())).thenReturn(new ExtraccionLog(List.of(), 0));
+        mvc.perform(multipart("/logs").file(fichero("INFO arrancando".getBytes(StandardCharsets.UTF_8))).with(csrf()))
+           .andExpect(flash().attribute("aviso",
+                   "Fichero «app.txt» cargado (1 KB, 1 línea): no tiene ninguna entrada «Hibernate:» (¿spring.jpa.show-sql=true?)."));
+    }
+
+    @Test
+    // Sin la API Python: el fichero queda cargado, sin consultas, y se dice por qué.
+    void sinApi() throws Exception {
+        when(api.extraerLog(anyString())).thenThrow(new ApiNoDisponibleException("La API Python no responde", null));
+        MockHttpSession sesion = new MockHttpSession();
+        mvc.perform(multipart("/logs").file(fichero(LOG.getBytes(StandardCharsets.UTF_8))).session(sesion).with(csrf()))
+           .andExpect(flash().attribute("aviso", "Fichero «app.txt» cargado (1 KB, 2 líneas)."))
+           .andExpect(flash().attribute("error", "No se han podido buscar sus consultas: La API Python no responde"));
+        assertThat(sesion.getAttribute("logCargado")).isNotNull();
+        assertThat(sesion.getAttribute("consultasLog")).isNull();
     }
 
     @Test
@@ -115,8 +179,10 @@ class LogsTests {
         mvc.perform(post("/logs/quitar").session(sesion).with(csrf()))
            .andExpect(redirectedUrl("/logs"));
         assertThat(sesion.getAttribute("logCargado")).isNull();
+        assertThat(sesion.getAttribute("consultasLog")).isNull();
         mvc.perform(get("/logs").session(sesion))
-           .andExpect(content().string(not(containsString("Fichero cargado"))));
+           .andExpect(content().string(not(containsString("Fichero cargado"))))
+           .andExpect(content().string(containsString("Todavía no se ha analizado")));
     }
 
     @Test

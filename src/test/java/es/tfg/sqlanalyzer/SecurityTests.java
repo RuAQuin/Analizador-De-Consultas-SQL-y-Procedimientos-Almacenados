@@ -96,6 +96,8 @@ class SecurityTests {
     // Verifica que la subida de logs valida correctamente el tipo de archivo y redirige a la página de logs con un mensaje de aviso o error según corresponda.
     void subidaLogs() throws Exception {
         var txt = new MockMultipartFile("fichero", "hibernate.txt", "text/plain", "select 1".getBytes());
+        org.mockito.Mockito.when(api.extraerLog("select 1"))
+               .thenReturn(new es.tfg.sqlanalyzer.api.ExtraccionLog(java.util.List.of(), 0));
         mvc.perform(multipart("/logs").file(txt).with(csrf()))
            .andExpect(redirectedUrl("/logs"))
            .andExpect(flash().attributeExists("aviso"));

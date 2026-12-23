@@ -217,6 +217,7 @@ class RolesTests {
     void usuarioSubeLogs() throws Exception {
         var txt = new org.springframework.mock.web.MockMultipartFile("fichero", "hibernate.txt", "text/plain",
                 "select 1".getBytes());
+        when(api.extraerLog("select 1")).thenReturn(new es.tfg.sqlanalyzer.api.ExtraccionLog(List.of(), 0));
         mvc.perform(multipart("/logs").file(txt).with(csrf()))
            .andExpect(redirectedUrl("/logs"))
            .andExpect(flash().attributeExists("aviso"));

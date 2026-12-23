@@ -24,6 +24,7 @@ from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar
 from .plano_datos.ddl import linea_columna
 from .plano_consultas.rutinas import Rutina, rutina
 from .plano_consultas.guion import separar, valores_llamada
+from .plano_logs import extraer
 from .plano_datos.ddl import ErrorDdl
 from .ia import ClienteOllama, ColaTareas, Hechos, Tarea, redactar
 
@@ -872,6 +873,47 @@ def _arboles(arboles) -> list[ArbolDto]:
 def _fks(fks) -> list[ClaveForaneaDto]:
     return [ClaveForaneaDto(tabla=fk.tabla, columnas=list(fk.columnas), tabla_padre=fk.tabla_padre,
                             columnas_padre=list(fk.columnas_padre)) for fk in fks]
+
+
+# --- Módulo 3: logs JPA/Hibernate ---
+
+# Máximo del texto del log: el tamaño máximo del fichero que admite la WebApp (20 MB).
+MAX_LOG = 20 * 1024 * 1024
+
+
+class PeticionLog(BaseModel):
+    texto: str = Field(max_length=MAX_LOG)
+
+
+# Punto 3.2. Una consulta encontrada en el log.
+class ConsultaLogDto(BaseModel):
+    # Línea del log donde está «Hibernate:».
+    linea: int
+    # Tal como está en el log (con «?»).
+    sql: str
+    # La que se analizará: con los valores del log o con $1, $2... en lugar de «?».
+    analizable: str
+    # Valores del log como literales SQL; vacía si el log no los trae todos.
+    valores: list[str]
+    # Número de «?».
+    parametros: int
+
+# Resultado completo de la extracción.
+class ExtraccionLogDto(BaseModel):
+    # Lista de consultas (máximo de MAX_CONSULTAS).
+    consultas: list[ConsultaLogDto]
+    # Consultas encontradas; si pasa de las devueltas, el resto no se ha devuelto (límite de consultas).
+    total: int
+
+
+@app.post("/logs/extraer", response_model=ExtraccionLogDto)
+def extraer_log(peticion: PeticionLog) -> ExtraccionLogDto:
+    """Módulo 3, punto 3.2: las consultas de las entradas «Hibernate:» del log, con su línea. Los «?» se cambian por
+    los valores del log si los trae todos o, si no, por $1, $2... No toca ninguna BBDD."""
+    extraccion = extraer(peticion.texto)
+    return ExtraccionLogDto(total=extraccion.total, consultas=[
+        ConsultaLogDto(linea=c.linea, sql=c.sql, analizable=c.analizable, valores=list(c.valores),
+                       parametros=c.parametros) for c in extraccion.consultas])
 
 
 def _errores(errores) -> list[ErrorDdlDto]:

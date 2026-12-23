@@ -112,6 +112,11 @@ public class ApiPythonClient {
         return post("/analisis", cuerpo, AnalisisConsulta.class);
     }
 
+    // Módulo 3, punto 3.2: consultas del log JPA/Hibernate «texto» (entradas «Hibernate:»).
+    public ExtraccionLog extraerLog(String texto) {
+        return post("/logs/extraer", Map.of("texto", texto), ExtraccionLog.class);
+    }
+
     // Partes 7.2 y 7.3: cómo va la tarea de IA «id» y lo que lleva redactado. Null si no existe o ha caducado.
     public TareaIa tareaIa(String id) {
         try {

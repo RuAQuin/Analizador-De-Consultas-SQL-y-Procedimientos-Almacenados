@@ -82,8 +82,23 @@
                 </tr>
                 </thead>
                 <tbody>
-                <tr>
+                <tr th:if="${extraccion == null or #lists.isEmpty(extraccion.consultas)}">
                     <td colspan="5" class="empty-row">Todavía no se ha analizado ningún fichero.</td>
+                </tr>
+                <!-- Punto 3.2: cada consulta del log, la que se analizará (con los valores del log o con $1...).
+                     Incidencias y coste llegarán con el análisis (punto 3.3). -->
+                <tr th:each="c, i : ${extraccion?.consultas}">
+                    <td th:text="${i.count}">1</td>
+                    <td th:text="${c.linea}">12</td>
+                    <td>
+                        <code class="code" th:text="${c.analizable}">select ...</code>
+                        <div class="muted" th:if="${!#lists.isEmpty(c.valores)}"
+                             th:text="|Con los valores del log: ${#strings.listJoin(c.valores, ', ')}|"></div>
+                        <div class="muted" th:if="${c.parametros > 0 and #lists.isEmpty(c.valores)}">
+                            El log no trae los valores: se analizará como consulta parametrizada.</div>
+                    </td>
+                    <td>—</td>
+                    <td>—</td>
                 </tr>
                 </tbody>
             </table>

@@ -1,6 +1,8 @@
 package es.tfg.sqlanalyzer.controller;
 
 import es.tfg.sqlanalyzer.api.ApiNoDisponibleException;
+import es.tfg.sqlanalyzer.api.ApiPythonClient;
+import es.tfg.sqlanalyzer.api.ExtraccionLog;
 import es.tfg.sqlanalyzer.logs.LogCargado;
 import es.tfg.sqlanalyzer.service.BbddsObjetivo;
 import jakarta.servlet.http.HttpSession;
@@ -27,9 +29,15 @@ public class LogsController {
     // Punto 3.1: el log cargado por el usuario, en su sesión, hasta que se analiza o se quita.
     static final String SESION_LOG = "logCargado";
 
-    private final BbddsObjetivo bbddsObjetivo;
+    // Punto 3.2: las consultas encontradas en el log cargado, en la sesión junto a él.
+    static final String SESION_CONSULTAS = "consultasLog";
 
-    public LogsController(BbddsObjetivo bbddsObjetivo) {
+    private final ApiPythonClient api; // Cliente de la API Python que busca las consultas en el log cargado.
+    private final BbddsObjetivo bbddsObjetivo; // Servicio que devuelve las BBDD objetivo del usuario (módulo 1).
+
+    // Constructor que inyecta el cliente de la API y el servicio de BBDD objetivo.
+    public LogsController(ApiPythonClient api, BbddsObjetivo bbddsObjetivo) {
+        this.api = api;
         this.bbddsObjetivo = bbddsObjetivo;
     }
 
@@ -44,6 +52,7 @@ public class LogsController {
     public String formulario(Model model, HttpSession sesion) {
         model.addAttribute("bbdds", bbddsObjetivo(model));
         model.addAttribute("log", sesion.getAttribute(SESION_LOG));
+        model.addAttribute("extraccion", sesion.getAttribute(SESION_CONSULTAS));
         return "logs";
     }
 
@@ -83,8 +92,18 @@ public class LogsController {
             return "redirect:/logs";
         }
         sesion.setAttribute(SESION_LOG, log);
-        ra.addFlashAttribute("aviso", "Fichero «" + nombre + "» cargado (" + log.tamano() + ", "
-                + log.lineas() + " líneas).");
+        sesion.removeAttribute(SESION_CONSULTAS);
+        String cargado = "Fichero «" + nombre + "» cargado (" + log.tamano() + ", " + log.lineas()
+                + (log.lineas() == 1 ? " línea)" : " líneas)");
+        // Punto 3.2: la API busca sus consultas. Si no responde, el fichero queda cargado, sin consultas.
+        try {
+            ExtraccionLog extraccion = api.extraerLog(log.texto());
+            sesion.setAttribute(SESION_CONSULTAS, extraccion);
+            ra.addFlashAttribute("aviso", cargado + ": " + encontradas(extraccion));
+        } catch (ApiNoDisponibleException e) {
+            ra.addFlashAttribute("aviso", cargado + ".");
+            ra.addFlashAttribute("error", "No se han podido buscar sus consultas: " + e.getMessage());
+        }
         return "redirect:/logs";
     }
 
@@ -92,8 +111,22 @@ public class LogsController {
     // Quita el log cargado de la sesión.
     public String quitar(HttpSession sesion, RedirectAttributes ra) {
         sesion.removeAttribute(SESION_LOG);
+        sesion.removeAttribute(SESION_CONSULTAS);
         ra.addFlashAttribute("aviso", "Se ha quitado el fichero cargado.");
         return "redirect:/logs";
+    }
+
+    // Resumen de la búsqueda (punto 3.2): cuántas consultas y si se han devuelto todas.
+    private static String encontradas(ExtraccionLog extraccion) {
+        // Si no hay ninguna, avisa de que no se ha encontrado ninguna entrada «Hibernate:» (¿spring.jpa.show-sql=true?).
+        if (extraccion.total() == 0) {
+            return "no tiene ninguna entrada «Hibernate:» (¿spring.jpa.show-sql=true?).";
+        }
+        // Si hay alguna, indica cuántas y si se han devuelto todas (la API devuelve como máximo un número de consultas).
+        String texto = extraccion.total() + (extraccion.total() == 1 ? " consulta encontrada" : " consultas encontradas");
+        // La API devuelve como máximo un número de consultas: avisa si el log tiene más.
+        return extraccion.total() > extraccion.consultas().size()
+                ? texto + " (se muestran las " + extraccion.consultas().size() + " primeras)." : texto + ".";
     }
 
     // BBDD objetivo que puede elegir el usuario. Si la API no responde, ninguna y el error.
