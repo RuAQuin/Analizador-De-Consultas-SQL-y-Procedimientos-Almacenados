@@ -11,12 +11,13 @@ import java.util.stream.Collectors;
 
 /**
  * Módulo 3, punto 3.1: el fichero de logs cargado por el usuario y las opciones con las que se analizará.
- * Se guarda en la sesión hasta que se analiza (punto 3.3) o se quita.
+ * Se guarda en la sesión hasta que se quita. El texto del log no: solo se usa una vez, para enviarlo a la API al
+ * cargarlo (hasta 20 MB por usuario en la memoria del servidor); de él se guarda solo la vista previa.
  */
 public record LogCargado(String nombre,
                          long bytes,
-                         // El contenido, ya como texto.
-                         String texto,
+                         // Las primeras líneas del fichero, recortadas, para comprobar que es el fichero correcto.
+                         String vistaPrevia,
                          long lineas,
                          // BBDD objetivo del módulo 1; null: solo análisis estático.
                          String bbdd,
@@ -30,10 +31,10 @@ public record LogCargado(String nombre,
     private static final int LINEAS_VISTA = 15;
     private static final int ANCHO_VISTA = 200;
 
-    /** Lee el fichero. IllegalArgumentException si no es un fichero de texto. */
-    public static LogCargado leer(String nombre, byte[] contenido, String bbdd, boolean estatico, boolean analyze) {
-        String texto = texto(contenido);
-        return new LogCargado(nombre, contenido.length, texto, texto.lines().count(), bbdd, estatico, analyze,
+    /** El fichero cargado: su nombre, su tamaño, su texto (ya leído con texto(byte[])) y las opciones elegidas. */
+    public static LogCargado leer(String nombre, long bytes, String texto, String bbdd, boolean estatico,
+                                  boolean analyze) {
+        return new LogCargado(nombre, bytes, vistaPrevia(texto), texto.lines().count(), bbdd, estatico, analyze,
                 LocalDateTime.now());
     }
 
@@ -43,8 +44,8 @@ public record LogCargado(String nombre,
                 : String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024));
     }
 
-    /** Las primeras líneas del fichero, recortadas, para comprobar que es el fichero correcto. */
-    public String vistaPrevia() {
+    // Las primeras líneas, cada una recortada a ANCHO_VISTA caracteres.
+    private static String vistaPrevia(String texto) {
         return texto.lines().limit(LINEAS_VISTA)
                 .map(l -> l.length() > ANCHO_VISTA ? l.substring(0, ANCHO_VISTA) + "…" : l)
                 .collect(Collectors.joining("\n"));
@@ -52,8 +53,8 @@ public record LogCargado(String nombre,
 
     // El contenido como texto. UTF-16 si empieza por su BOM (el «>» de PowerShell 5.1 guarda así la consola);
     // si no, UTF-8 (sin su BOM) y, si no es UTF-8 válido, Windows-1252 (la consola de Windows en español).
-    // Un byte 0 fuera de UTF-16: es un fichero binario, no un log.
-    static String texto(byte[] b) {
+    // Un byte 0 fuera de UTF-16: es un fichero binario, no un log (IllegalArgumentException).
+    public static String texto(byte[] b) {
         if (b.length >= 2 && b[0] == (byte) 0xFF && b[1] == (byte) 0xFE) {
             return new String(b, 2, b.length - 2, StandardCharsets.UTF_16LE);
         }

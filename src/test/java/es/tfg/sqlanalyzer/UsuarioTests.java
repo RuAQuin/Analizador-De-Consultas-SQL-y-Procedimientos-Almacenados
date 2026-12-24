@@ -1,8 +1,10 @@
 package es.tfg.sqlanalyzer;
 
+import es.tfg.sqlanalyzer.model.AnalisisLogGuardado;
 import es.tfg.sqlanalyzer.model.BbddPropietario;
 import es.tfg.sqlanalyzer.model.Rol;
 import es.tfg.sqlanalyzer.model.Usuario;
+import es.tfg.sqlanalyzer.repository.AnalisisLogGuardadoRepository;
 import es.tfg.sqlanalyzer.repository.BbddPropietarioRepository;
 import es.tfg.sqlanalyzer.repository.UsuarioRepository;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,9 @@ class UsuarioTests {
 
     @Autowired
     BbddPropietarioRepository propietarios;
+
+    @Autowired
+    AnalisisLogGuardadoRepository analisisLogs;
 
     @Test
     // Verifica que la página de registro es accesible públicamente, permite crear una nueva cuenta y que el nuevo usuario puede iniciar sesión correctamente.
@@ -59,6 +64,13 @@ class UsuarioTests {
            .andExpect(redirectedUrl("/usuarios"));
         Long id = usuarios.findByUsername("dueno").orElseThrow().getId();
         propietarios.save(new BbddPropietario("bbdd_de_dueno", "dueno"));
+        // Módulo 3, punto 3.4: un análisis de logs guardado por él.
+        AnalisisLogGuardado guardado = new AnalisisLogGuardado();
+        guardado.setUsername("dueno");
+        guardado.setFecha(java.time.LocalDateTime.now());
+        guardado.setFichero("app.txt");
+        guardado.setResultado("{}");
+        Long idAnalisis = analisisLogs.save(guardado).getId();
 
         // Renombrar el usuario y verificar que sus BBDD se actualizan.
         mvc.perform(post("/usuarios/" + id).with(csrf())
@@ -66,10 +78,13 @@ class UsuarioTests {
                 .param("rol", "USUARIO").param("habilitado", "true"))
            .andExpect(redirectedUrl("/usuarios"));
         assertThat(propietarios.existsByNombreAndUsername("bbdd_de_dueno", "dueno2")).isTrue();
+        assertThat(analisisLogs.findById(idAnalisis)).get().extracting(AnalisisLogGuardado::getUsername).isEqualTo("dueno2");
 
         // Eliminar el usuario y verificar que sus BBDD quedan sin propietario.
         mvc.perform(post("/usuarios/" + id + "/eliminar").with(csrf())).andExpect(redirectedUrl("/usuarios"));
         assertThat(propietarios.findByNombre("bbdd_de_dueno")).isEmpty();
+        // Sus análisis de logs guardados se borran.
+        assertThat(analisisLogs.findById(idAnalisis)).isEmpty();
     }
 
     @Test

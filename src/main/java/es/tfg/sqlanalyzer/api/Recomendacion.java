@@ -30,6 +30,11 @@ public record Recomendacion(// Identificador de la regla: SEQ_SCAN_SIN_INDICE, I
 
     /** Texto de la etiqueta de gravedad. */
     public String etiquetaGravedad() {
+        return etiqueta(gravedad);
+    }
+
+    /** «Grave», «Aviso» o «Info» (también para los hallazgos estáticos en las incidencias de los logs). */
+    public static String etiqueta(String gravedad) {
         return switch (gravedad) {
             case "GRAVE" -> "Grave";
             case "AVISO" -> "Aviso";

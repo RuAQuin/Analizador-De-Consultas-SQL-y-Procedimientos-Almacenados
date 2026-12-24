@@ -881,10 +881,6 @@ def _fks(fks) -> list[ClaveForaneaDto]:
 MAX_LOG = 20 * 1024 * 1024
 
 
-class PeticionLog(BaseModel):
-    texto: str = Field(max_length=MAX_LOG)
-
-
 # Punto 3.2. Una consulta encontrada en el log.
 class ConsultaLogDto(BaseModel):
     # Línea del log donde está «Hibernate:».
@@ -898,26 +894,10 @@ class ConsultaLogDto(BaseModel):
     # Número de «?».
     parametros: int
 
-# Resultado completo de la extracción.
-class ExtraccionLogDto(BaseModel):
-    # Lista de consultas (máximo de MAX_CONSULTAS).
-    consultas: list[ConsultaLogDto]
-    # Consultas encontradas; si pasa de las devueltas, el resto no se ha devuelto (límite de consultas).
-    total: int
-
-
-@app.post("/logs/extraer", response_model=ExtraccionLogDto)
-def extraer_log(peticion: PeticionLog) -> ExtraccionLogDto:
-    """Módulo 3, punto 3.2: las consultas de las entradas «Hibernate:» del log, con su línea. Los «?» se cambian por
-    los valores del log si los trae todos o, si no, por $1, $2... No toca ninguna BBDD."""
-    extraccion = extraer(peticion.texto)
-    return ExtraccionLogDto(total=extraccion.total, consultas=[
-        ConsultaLogDto(linea=c.linea, sql=c.sql, analizable=c.analizable, valores=list(c.valores),
-                       parametros=c.parametros) for c in extraccion.consultas])
-
 
 # Punto 3.3. El log y con qué se analizan sus consultas (como en el módulo 2, sin IA).
-class PeticionAnalisisLog(PeticionLog):
+class PeticionAnalisisLog(BaseModel):
+    texto: str = Field(max_length=MAX_LOG)
     # BBDD objetivo del módulo 1. None: solo análisis estático.
     bbdd: str | None = Field(default=None, max_length=63)
     estatico: bool = True

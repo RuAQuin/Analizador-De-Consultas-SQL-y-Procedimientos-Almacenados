@@ -3,6 +3,7 @@ package es.tfg.sqlanalyzer.service;
 import es.tfg.sqlanalyzer.form.UsuarioForm;
 import es.tfg.sqlanalyzer.model.Rol;
 import es.tfg.sqlanalyzer.model.Usuario;
+import es.tfg.sqlanalyzer.repository.AnalisisLogGuardadoRepository;
 import es.tfg.sqlanalyzer.repository.BbddPropietarioRepository;
 import es.tfg.sqlanalyzer.repository.UsuarioRepository;
 import org.springframework.data.domain.Sort;
@@ -23,12 +24,17 @@ public class UsuarioService {
     private final PasswordEncoder encoder;
     // Propietarios de las BBDD del módulo 1: siguen al usuario si se renombra y se borran si se elimina.
     private final BbddPropietarioRepository propietarios;
+    // Análisis de logs guardados (módulo 3): siguen al usuario si se renombra y se borran si se elimina.
+    private final AnalisisLogGuardadoRepository analisisLogs;
 
-    // Constructor que inyecta el repositorio de usuarios, el codificador de contraseñas y los propietarios de las BBDD.
-    public UsuarioService(UsuarioRepository repo, PasswordEncoder encoder, BbddPropietarioRepository propietarios) {
+    // Constructor que inyecta el repositorio de usuarios, el codificador de contraseñas, los propietarios de las BBDD
+    // y los análisis de logs guardados.
+    public UsuarioService(UsuarioRepository repo, PasswordEncoder encoder, BbddPropietarioRepository propietarios,
+                          AnalisisLogGuardadoRepository analisisLogs) {
         this.repo = repo;
         this.encoder = encoder;
         this.propietarios = propietarios;
+        this.analisisLogs = analisisLogs;
     }
 
     @Transactional(readOnly = true)
@@ -96,6 +102,7 @@ public class UsuarioService {
         // Si cambia el nombre, sus BBDD pasan al nombre nuevo.
         if (!usuario.getUsername().equals(form.getUsername())) {
             propietarios.renombrar(usuario.getUsername(), form.getUsername());
+            analisisLogs.renombrar(usuario.getUsername(), form.getUsername());
         }
         usuario.setUsername(form.getUsername());
         // Solo actualiza la contraseña si se proporciona una nueva. Codifica la nueva contraseña antes de guardarla en la base de datos.
@@ -117,6 +124,8 @@ public class UsuarioService {
         // Sus BBDD no se borran, pero se quedan sin propietario: ya solo las ven ADMIN y ANALYST (y no las heredaría
         // otro usuario que se registre después con el mismo nombre).
         propietarios.borrarDe(usuario.getUsername());
+        // Sus análisis de logs guardados (módulo 3) sí se borran.
+        analisisLogs.borrarDe(usuario.getUsername());
         repo.delete(usuario);
     }
 

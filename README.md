@@ -7,7 +7,7 @@ Burgos). Tiene tres módulos:
 |--------|----------|--------|
 | 1. Generación de BBDD | A partir de un DDL y del número de filas de cada tabla, crea la BBDD en PostgreSQL, la llena de datos, la analiza (ANALYZE), la exporta con `pg_dump` y la registra como BBDD objetivo. Opcionalmente, la restaura en el PostgreSQL de otro equipo | Hecho |
 | 2. Análisis de consultas | Hecho |
-| 3. Logs JPA/Hibernate | Cargar un `.txt` de logs, extraer las consultas y analizarlas | En desarrollo (hechos el 3.1, carga del fichero, el 3.2, búsqueda de las consultas, y el 3.3, análisis) |
+| 3. Logs JPA/Hibernate | Cargar un `.txt` de logs, extraer las consultas y analizarlas | Hecho |
 
 ## Arquitectura
 
@@ -114,16 +114,17 @@ src/main/java/es/tfg/sqlanalyzer
 ├── SqlAnalyzerApplication.java
 ├── api/           ApiPythonClient (único cliente de la API) y los records de sus respuestas
 │                  (ValidacionDdl, PrototipoDatos, CreacionBbdd, InsercionDatos, AnalisisBbdd,
-│                  ExportacionBbdd, RestauracionBbdd, BbddRegistrada, AnalisisConsulta, ExtraccionLog, AnalisisLog...)
+│                  ExportacionBbdd, RestauracionBbdd, BbddRegistrada, AnalisisConsulta, AnalisisLog...)
 ├── config/        SecurityConfig, DataInitializer
 ├── controller/    HomeController, BbddController (módulo 1), AnalisisController (módulo 2), LogsController
 │                  (módulo 3), RegistroController, UsuarioController, UploadErrorHandler
 ├── form/          CreacionBbddForm, ServidorForm, AnalisisForm, RegistroForm, UsuarioForm
 ├── logs/          LogCargado (módulo 3: el fichero de logs cargado y sus opciones)
-├── model/         Usuario, Rol, BbddPropietario
-├── repository/    UsuarioRepository, BbddPropietarioRepository
+├── model/         Usuario, Rol, BbddPropietario, AnalisisLogGuardado (módulo 3)
+├── repository/    UsuarioRepository, BbddPropietarioRepository, AnalisisLogGuardadoRepository
 ├── security/      UsuarioDetailsService
-└── service/       UsuarioService, PermisosBbdd, BbddsObjetivo (BBDD objetivo del usuario, módulos 2 y 3)
+└── service/       UsuarioService, PermisosBbdd, BbddsObjetivo (BBDD objetivo del usuario, módulos 2 y 3),
+                   AnalisisLogsGuardados (análisis de logs guardados, módulo 3)
 src/main/resources
 ├── application.properties
 ├── static/css/app.css
@@ -146,8 +147,9 @@ independiente del fichero `./data/sqlanalyzer`.
 | `FilasPorDefectoTests` | Filas que se proponen por defecto en el paso 3 |
 | `AnalisisTests` | Módulo 2: BBDD objetivo que ve cada rol, rechazo de BBDD ajenas, errores de sintaxis con su marca, SQL formateado (escapado), malas prácticas del análisis estático, si admite EXPLAIN o solo análisis estático, y errores de la API |
 | `LogsTests` | Módulo 3: carga del fichero (opciones, BBDD ajena, binarios, codificaciones, vista previa y quitar) y análisis de cada consulta distinta (opciones enviadas, tabla con líneas, veces, incidencias y coste, límite, log sin consultas y API parada) |
+| `LogsGuardadosTests` | Módulo 3: análisis guardados (se guardan al analizar, ver, descargar en JSON, borrar y quién ve cada uno) |
 | `RolesTests` | Qué ve y qué puede hacer cada rol (paso 9, registro, dumps, progreso de la carga) |
 | `SecurityTests` | Redirección a login, credenciales, permisos, CSRF, validación de formularios y subida de logs |
-| `UsuarioTests` | Registro público, gestión de usuarios y propietarios de las BBDD al renombrar o eliminar |
+| `UsuarioTests` | Registro público, gestión de usuarios y propietarios de las BBDD y análisis de logs guardados al renombrar o eliminar |
 
 Los tests de la API se lanzan aparte con `pytest` (ver [`api-python/README.md`](api-python/README.md)).

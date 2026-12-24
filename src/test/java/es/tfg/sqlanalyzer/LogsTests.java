@@ -5,7 +5,7 @@ import es.tfg.sqlanalyzer.api.ApiPythonClient;
 import es.tfg.sqlanalyzer.api.AnalisisConsulta;
 import es.tfg.sqlanalyzer.api.AnalisisLog;
 import es.tfg.sqlanalyzer.api.AnalisisLog.GrupoLog;
-import es.tfg.sqlanalyzer.api.ExtraccionLog.ConsultaLog;
+import es.tfg.sqlanalyzer.api.AnalisisLog.ConsultaLog;
 import es.tfg.sqlanalyzer.api.Hallazgo;
 import es.tfg.sqlanalyzer.api.PlanEjecucion;
 import es.tfg.sqlanalyzer.api.Recomendacion;
@@ -88,12 +88,13 @@ class LogsTests {
                         .param("bbdd", "").param("estatico", "true").param("analyze", "true").session(sesion).with(csrf()))
            .andExpect(redirectedUrl("/logs"))
            .andExpect(flash().attribute("aviso",
-                   "Fichero «app.txt» cargado (1 KB, 2 líneas): 1 consulta encontrada, 1 distinta analizada."));
+                   "Fichero «app.txt» cargado (1 KB, 2 líneas): 1 consulta encontrada, 1 distinta analizada. Se ha guardado en «Análisis guardados»."));
         // Punto 3.3: se analiza con las opciones elegidas.
         verify(api).analizarLog(LOG, null, true, true);
 
         LogCargado log = (LogCargado) sesion.getAttribute("logCargado");
-        assertThat(log.texto()).isEqualTo(LOG);
+        // En la sesión, sin el texto: solo la vista previa.
+        assertThat(log.vistaPrevia()).isEqualTo(LOG.strip());
         assertThat(log.bbdd()).isNull();
         assertThat(log.estatico()).isTrue();
         assertThat(log.analyze()).isTrue();
@@ -124,7 +125,7 @@ class LogsTests {
         MockHttpSession sesion = new MockHttpSession();
         mvc.perform(multipart("/logs").file(fichero(LOG.getBytes(StandardCharsets.UTF_8))).session(sesion).with(csrf()))
            .andExpect(flash().attribute("aviso",
-                   "Fichero «app.txt» cargado (1 KB, 2 líneas): 3 consultas encontradas, 2 distintas analizadas."));
+                   "Fichero «app.txt» cargado (1 KB, 2 líneas): 3 consultas encontradas, 2 distintas analizadas. Se ha guardado en «Análisis guardados»."));
         mvc.perform(get("/logs").session(sesion))
            .andExpect(content().string(containsString("<td>2, 7</td>")))
            .andExpect(content().string(containsString("select * from t where id=5")))
@@ -145,7 +146,7 @@ class LogsTests {
                 UNA.grupos()));
         mvc.perform(multipart("/logs").file(fichero(LOG.getBytes(StandardCharsets.UTF_8))).with(csrf()))
            .andExpect(flash().attribute("aviso",
-                   "Fichero «app.txt» cargado (1 KB, 2 líneas): 200 consultas encontradas, 80 distintas (se analizan las 1 primeras)."));
+                   "Fichero «app.txt» cargado (1 KB, 2 líneas): 200 consultas encontradas, 80 distintas (se analizan las 1 primeras). Se ha guardado en «Análisis guardados»."));
     }
 
     @Test
@@ -262,11 +263,11 @@ class LogsTests {
         System.arraycopy(bomUtf8, 0, conBom, 0, 3);
         System.arraycopy(utf8, 0, conBom, 3, utf8.length);
 
-        assertThat(LogCargado.leer("a.txt", utf8, null, true, true).texto()).isEqualTo(texto);
-        assertThat(LogCargado.leer("a.txt", conBom, null, true, true).texto()).isEqualTo(texto);
-        assertThat(LogCargado.leer("a.txt", ("\uFEFF" + texto).getBytes(StandardCharsets.UTF_16LE), null, true, true).texto())
+        assertThat(LogCargado.texto(utf8)).isEqualTo(texto);
+        assertThat(LogCargado.texto(conBom)).isEqualTo(texto);
+        assertThat(LogCargado.texto(("\uFEFF" + texto).getBytes(StandardCharsets.UTF_16LE)))
                 .isEqualTo(texto);
-        assertThat(LogCargado.leer("a.txt", texto.getBytes(Charset.forName("windows-1252")), null, true, true).texto())
+        assertThat(LogCargado.texto(texto.getBytes(Charset.forName("windows-1252"))))
                 .isEqualTo(texto);
     }
 
@@ -275,7 +276,7 @@ class LogsTests {
     void vistaPrevia() {
         String largo = "x".repeat(250);
         String texto = largo + "\n" + "linea\n".repeat(20);
-        String vista = LogCargado.leer("a.txt", texto.getBytes(StandardCharsets.UTF_8), null, true, true).vistaPrevia();
+        String vista = LogCargado.leer("a.txt", 0, texto, null, true, true).vistaPrevia();
         assertThat(vista.lines().count()).isEqualTo(15);
         assertThat(vista.lines().findFirst().orElseThrow()).isEqualTo("x".repeat(200) + "…");
     }

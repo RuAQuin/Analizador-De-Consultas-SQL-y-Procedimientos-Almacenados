@@ -71,6 +71,13 @@
 
         <section class="panel">
             <h2 class="panel-title">Consultas encontradas</h2>
+            <!-- Punto 3.4: viendo un análisis guardado (no el del fichero cargado). -->
+            <p class="muted" th:if="${guardado != null}">
+                Análisis guardado de <strong th:text="${guardado.fichero}">app.txt</strong>
+                (<span th:text="${#temporals.format(guardado.fecha, 'dd/MM/yyyy HH:mm:ss')}">23/12/2026 12:00:00</span>,
+                <span th:text="${guardado.bbdd != null} ? ${guardado.bbdd} : 'sin BBDD objetivo'">cuatro_dmb</span>).
+                <a th:href="@{/logs}">Volver al fichero cargado</a>
+            </p>
             <table class="table">
                 <thead>
                 <tr>
@@ -98,7 +105,8 @@
                         <div class="muted" th:if="${g.consulta.parametros > 0 and #lists.isEmpty(g.consulta.valores)}">
                             El log no trae los valores: se analiza como consulta parametrizada.</div>
                         <!-- Lleva la consulta al módulo 2 con el formulario relleno (consulta, BBDD y casillas). -->
-                        <form th:action="@{/logs/consultas/{n}(n=${i.count})}" method="post">
+                        <form th:action="${guardado != null} ? @{/logs/guardados/{id}/consultas/{n}(id=${guardado.id},n=${i.count})}
+                                         : @{/logs/consultas/{n}(n=${i.count})}" method="post">
                             <button type="submit" class="btn">Analizar en el módulo 2</button>
                         </form>
                     </td>
@@ -118,7 +126,39 @@
 
         <section class="panel">
             <h2 class="panel-title">Análisis guardados</h2>
-            <div class="empty">El histórico de análisis de logs aparecerá aquí.</div>
+            <!-- Punto 3.4: los análisis guardados (USUARIO: los suyos; ADMIN y ANALYST: todos). -->
+            <div class="empty" th:if="${#lists.isEmpty(guardados)}">Todavía no hay ningún análisis guardado.</div>
+            <table class="table" th:unless="${#lists.isEmpty(guardados)}">
+                <thead>
+                <tr>
+                    <th>Fecha</th>
+                    <th>Fichero</th>
+                    <th th:if="${veTodos}">Usuario</th>
+                    <th>Base de datos objetivo</th>
+                    <th>Consultas</th>
+                    <th></th>
+                </tr>
+                </thead>
+                <tbody>
+                <!-- Como las BBDD del módulo 1: de los ajenos (ADMIN y ANALYST) solo el fichero y el usuario, sin acciones. -->
+                <tr th:each="a : ${guardados}" th:with="propio=${a.username == yo}">
+                    <td th:text="${propio} ? ${#temporals.format(a.fecha, 'dd/MM/yyyy HH:mm:ss')} : '???'">23/12/2026 12:00:00</td>
+                    <td class="code" th:text="${a.fichero}">app.txt</td>
+                    <td th:if="${veTodos}" th:text="${a.username}">analista</td>
+                    <td th:text="${!propio} ? '???' : (${a.bbdd != null} ? ${a.bbdd} : 'Ninguna')">cuatro_dmb</td>
+                    <td th:text="${propio} ? |${a.total} (${a.distintas} distintas)| : '???'">11 (9 distintas)</td>
+                    <td class="actions">
+                        <th:block th:if="${propio}">
+                            <a th:href="@{/logs/guardados/{id}(id=${a.id})}" class="btn btn-secondary btn-sm">Ver</a>
+                            <a th:href="@{/logs/guardados/{id}/descargar(id=${a.id})}" class="btn btn-secondary btn-sm">Descargar</a>
+                            <form th:action="@{/logs/guardados/{id}/borrar(id=${a.id})}" method="post">
+                                <button type="submit" class="btn btn-danger btn-sm">Borrar</button>
+                            </form>
+                        </th:block>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
         </section>
     </main>
 </div>

@@ -1,11 +1,6 @@
-"""Módulo 3, punto 3.2: búsqueda de las consultas de un log JPA/Hibernate (POST /logs/extraer). No usa PostgreSQL."""
+"""Módulo 3, punto 3.2: búsqueda de las consultas de un log JPA/Hibernate (plano_logs.extraer). No usa PostgreSQL."""
 
-from fastapi.testclient import TestClient
-
-from sqlanalyzer_api.app import app
 from sqlanalyzer_api.plano_logs import extraccion, extraer
-
-cliente = TestClient(app)
 
 
 def test_show_sql_en_una_linea_sin_valores():
@@ -97,10 +92,3 @@ def test_limite_de_consultas(monkeypatch):
     resultado = extraer("Hibernate: select 1\n" * 3)
     assert len(resultado.consultas) == 2 and resultado.total == 3
 
-
-def test_endpoint():
-    respuesta = cliente.post("/logs/extraer", json={"texto": "x\nHibernate: select * from t where id=?\n"})
-    assert respuesta.status_code == 200
-    assert respuesta.json() == {"total": 1, "consultas": [
-        {"linea": 2, "sql": "select * from t where id=?", "analizable": "select * from t where id=$1",
-         "valores": [], "parametros": 1}]}

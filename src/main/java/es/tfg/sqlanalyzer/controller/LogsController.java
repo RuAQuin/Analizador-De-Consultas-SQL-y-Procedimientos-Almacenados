@@ -5,8 +5,14 @@ import es.tfg.sqlanalyzer.api.ApiPythonClient;
 import es.tfg.sqlanalyzer.api.AnalisisLog;
 import es.tfg.sqlanalyzer.form.AnalisisForm;
 import es.tfg.sqlanalyzer.logs.LogCargado;
+import es.tfg.sqlanalyzer.model.AnalisisLogGuardado;
+import es.tfg.sqlanalyzer.service.AnalisisLogsGuardados;
 import es.tfg.sqlanalyzer.service.BbddsObjetivo;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.util.StringUtils;
@@ -34,13 +40,17 @@ public class LogsController {
     // Puntos 3.2 y 3.3: las consultas distintas del log cargado y su análisis, en la sesión junto a él.
     static final String SESION_CONSULTAS = "consultasLog";
 
+    private static final String NO_EXISTE = "Ese análisis guardado no existe (o no es tuyo).";
+
     private final ApiPythonClient api; // Cliente de la API Python que busca y analiza las consultas del log cargado.
     private final BbddsObjetivo bbddsObjetivo; // Servicio que devuelve las BBDD objetivo del usuario (módulo 1).
+    private final AnalisisLogsGuardados guardados; // Punto 3.4: los análisis guardados en H2.
 
-    // Constructor que inyecta el cliente de la API y el servicio de BBDD objetivo.
-    public LogsController(ApiPythonClient api, BbddsObjetivo bbddsObjetivo) {
+    // Constructor que inyecta el cliente de la API, el servicio de BBDD objetivo y los análisis guardados.
+    public LogsController(ApiPythonClient api, BbddsObjetivo bbddsObjetivo, AnalisisLogsGuardados guardados) {
         this.api = api;
         this.bbddsObjetivo = bbddsObjetivo;
+        this.guardados = guardados;
     }
 
     @ModelAttribute("activePage")
@@ -55,7 +65,64 @@ public class LogsController {
         model.addAttribute("bbdds", bbddsObjetivo(model));
         model.addAttribute("log", sesion.getAttribute(SESION_LOG));
         model.addAttribute("extraccion", sesion.getAttribute(SESION_CONSULTAS));
+        modeloGuardados(model);
         return "logs";
+    }
+
+    @GetMapping("/guardados/{id}")
+    // Punto 3.4: muestra un análisis guardado con la misma tabla que el análisis recién hecho.
+    public String verGuardado(@PathVariable Long id, Model model, HttpSession sesion, RedirectAttributes ra) {
+        // El análisis guardado «id» si existe y lo ha guardado el usuario conectado (sea cual sea su rol).
+        AnalisisLogGuardado guardado = guardados.buscar(id).orElse(null);
+        if (guardado == null) { // No existe o no es suyo.
+            ra.addFlashAttribute("error", NO_EXISTE);
+            return "redirect:/logs";
+        }
+        model.addAttribute("bbdds", bbddsObjetivo(model)); // Las BBDD objetivo del usuario (módulo 1) para el formulario de análisis del módulo 2.
+        model.addAttribute("log", sesion.getAttribute(SESION_LOG)); // El log cargado en la sesión, si hay alguno.
+        model.addAttribute("extraccion", guardados.resultado(guardado)); // El análisis guardado «id» (punto 3.4) para mostrarlo como el análisis recién hecho (puntos 3.2 y 3.3).
+        model.addAttribute("guardado", guardado); // El análisis guardado «id» para mostrar su fecha, usuario y fichero.
+        modeloGuardados(model);
+        return "logs";
+    }
+
+    @GetMapping("/guardados/{id}/descargar")
+    // Punto 3.4: descarga el análisis guardado en JSON (con el fichero, el usuario, la fecha y las opciones).
+    public ResponseEntity<byte[]> descargarGuardado(@PathVariable Long id) {
+        // El análisis guardado «id» si existe y lo ha guardado el usuario conectado (sea cual sea su rol).
+        return guardados.buscar(id)
+                .map(g -> ResponseEntity.ok()
+                        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                                .filename("analisis-log-" + g.getId() + ".json").build().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(guardados.descarga(g)))
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @PostMapping("/guardados/{id}/borrar")
+    // Punto 3.4: borra el análisis guardado (USUARIO: solo los suyos).
+    public String borrarGuardado(@PathVariable Long id, RedirectAttributes ra) {
+        // Borra el análisis «id» si lo ha guardado el usuario conectado.
+        if (guardados.borrar(id)) {
+            ra.addFlashAttribute("aviso", "Se ha borrado el análisis guardado.");
+        // No existe o no es suyo.
+        } else {
+            ra.addFlashAttribute("error", NO_EXISTE);
+        }
+        return "redirect:/logs";
+    }
+
+    @PostMapping("/guardados/{id}/consultas/{n}")
+    // Lleva la consulta distinta n de un análisis guardado al módulo 2, con las opciones con que se analizó.
+    public String analizarGuardadoEnModulo2(@PathVariable Long id, @PathVariable int n, RedirectAttributes ra) {
+        AnalisisLogGuardado guardado = guardados.buscar(id).orElse(null);
+        AnalisisLog analisis = guardado == null ? null : guardados.resultado(guardado);
+        if (analisis == null || n < 1 || n > analisis.grupos().size()) {
+            ra.addFlashAttribute("error", NO_EXISTE);
+            return "redirect:/logs";
+        }
+        return alModulo2(analisis.grupos().get(n - 1).consulta().analizable(), guardado.getBbdd(),
+                guardado.isEstatico(), guardado.isAnalyze(), ra);
     }
 
     @PostMapping
@@ -85,14 +152,16 @@ public class LogsController {
             ra.addFlashAttribute("error", "Elige una de tus BBDD objetivo del módulo 1.");
             return "redirect:/logs";
         }
-        LogCargado log;
-        // Lee el fichero y lo guarda en la sesión. IllegalArgumentException si no es un fichero de texto.
+        String texto;
+        // Lee el fichero como texto. IllegalArgumentException si no es un fichero de texto.
         try {
-            log = LogCargado.leer(nombre, fichero.getBytes(), destino, estatico, analyze);
+            texto = LogCargado.texto(fichero.getBytes());
         } catch (IllegalArgumentException e) {
             ra.addFlashAttribute("error", "«" + nombre + "» no es un fichero de texto.");
             return "redirect:/logs";
         }
+        // En la sesión, el fichero sin su texto (solo la vista previa).
+        LogCargado log = LogCargado.leer(nombre, fichero.getSize(), texto, destino, estatico, analyze);
         sesion.setAttribute(SESION_LOG, log);
         sesion.removeAttribute(SESION_CONSULTAS);
         String cargado = "Fichero «" + nombre + "» cargado (" + log.tamano() + ", " + log.lineas()
@@ -100,9 +169,15 @@ public class LogsController {
         // Puntos 3.2 y 3.3: la API busca sus consultas y analiza cada consulta distinta como en el módulo 2.
         // Si no responde, el fichero queda cargado, sin consultas.
         try {
-            AnalisisLog analisis = api.analizarLog(log.texto(), destino, estatico, analyze);
+            AnalisisLog analisis = api.analizarLog(texto, destino, estatico, analyze);
             sesion.setAttribute(SESION_CONSULTAS, analisis);
-            ra.addFlashAttribute("aviso", cargado + ": " + encontradas(analisis));
+            // Punto 3.4: si tiene consultas, el análisis se guarda.
+            String guardado = "";
+            if (analisis.total() > 0) {
+                guardados.guardar(log, analisis);
+                guardado = " Se ha guardado en «Análisis guardados».";
+            }
+            ra.addFlashAttribute("aviso", cargado + ": " + encontradas(analisis) + guardado);
         } catch (ApiNoDisponibleException e) {
             ra.addFlashAttribute("aviso", cargado + ".");
             ra.addFlashAttribute("error", "No se han podido analizar sus consultas: " + e.getMessage());
@@ -120,13 +195,27 @@ public class LogsController {
             ra.addFlashAttribute("error", "Esa consulta ya no está: vuelve a cargar el fichero.");
             return "redirect:/logs";
         }
+        return alModulo2(analisis.grupos().get(n - 1).consulta().analizable(), log.bbdd(), log.estatico(),
+                log.analyze(), ra);
+    }
+
+    // El formulario del módulo 2 relleno con la consulta y las opciones, sin enviarlo.
+    private static String alModulo2(String sql, String bbdd, boolean estatico, boolean analyze, RedirectAttributes ra) {
         AnalisisForm form = new AnalisisForm();
-        form.setSql(analisis.grupos().get(n - 1).consulta().analizable());
-        form.setBbddDestino(log.bbdd());
-        form.setAnalisisEstatico(log.estatico());
-        form.setPermitirAnalyze(log.analyze());
+        form.setSql(sql);
+        form.setBbddDestino(bbdd);
+        form.setAnalisisEstatico(estatico);
+        form.setPermitirAnalyze(analyze);
         ra.addFlashAttribute("form", form);
         return "redirect:/analisis";
+    }
+
+    // Punto 3.4: los análisis guardados de la lista, si ve los de todos (columna Usuario) y quién es (de los ajenos solo
+    // se muestran el fichero y el usuario).
+    private void modeloGuardados(Model model) {
+        model.addAttribute("guardados", guardados.listar());
+        model.addAttribute("veTodos", guardados.veTodos());
+        model.addAttribute("yo", guardados.usuario());
     }
 
     @PostMapping("/quitar")

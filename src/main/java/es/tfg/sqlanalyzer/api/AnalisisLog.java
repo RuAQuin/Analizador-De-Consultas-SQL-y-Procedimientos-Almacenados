@@ -17,6 +17,19 @@ public record AnalisisLog(// Consultas encontradas en el log (punto 3.2).
                           // Grupos de consultas distintas con su análisis (punto 3.3).
                           List<GrupoLog> grupos) implements Serializable {
 
+    /** Punto 3.2: una consulta del log. */
+    public record ConsultaLog(// Línea del log donde está «Hibernate:».
+                              int linea,
+                              // Tal como está en el log (con «?»).
+                              String sql,
+                              // La que se analiza: con los valores del log o con $1, $2... en lugar de «?».
+                              String analizable,
+                              // Valores del log como literales SQL; vacía si el log no los trae todos.
+                              List<String> valores,
+                              // Número de «?».
+                              int parametros) implements Serializable {
+    }
+
     /** Una consulta distinta del log y su análisis. */
     public record GrupoLog(// Fingerprint de pglast; null si no parsea.
                            String fingerprint,
@@ -25,7 +38,7 @@ public record AnalisisLog(// Consultas encontradas en el log (punto 3.2).
                            // Líneas del log donde aparece (1-based, ordenadas ascendentemente).
                            List<Integer> lineas,
                            // La que se ha analizado (con los valores del log si los trae alguna repetición).
-                           ExtraccionLog.ConsultaLog consulta,
+                           ConsultaLog consulta,
                            // El análisis del módulo 2.
                            AnalisisConsulta analisis) implements Serializable {
 
@@ -58,18 +71,10 @@ public record AnalisisLog(// Consultas encontradas en el log (punto 3.2).
             // Hallazgos no confirmados por las recomendaciones.
             if (analisis.hallazgos() != null) {
                 analisis.hallazgos().stream().filter(h -> !confirmados.contains(h.codigo()))
-                        .forEach(h -> resultado.add(etiqueta(h.gravedad()) + ": " + h.mensaje() + " (pglast)"));
+                        .forEach(h -> resultado.add(Recomendacion.etiqueta(h.gravedad()) + ": " + h.mensaje()
+                                + " (pglast)"));
             }
             return resultado;
-        }
-
-        // Etiqueta de la gravedad para mostrarla en el log: «Grave», «Aviso» o «Info».
-        private static String etiqueta(String gravedad) {
-            return switch (gravedad) {
-                case "GRAVE" -> "Grave";
-                case "AVISO" -> "Aviso";
-                default -> "Info";
-            };
         }
     }
 }

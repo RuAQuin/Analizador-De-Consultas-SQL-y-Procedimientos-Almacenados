@@ -64,7 +64,6 @@ uvicorn sqlanalyzer_api.app:app --reload
 | POST | `/analisis` | Módulo 2: análisis de una consulta o procedimiento (partes 1 a 7.4: parseo con pglast, SQL formateado, análisis estático, BBDD objetivo, si admite EXPLAIN, plan genérico con parámetros, EXPLAIN ANALYZE con valores, motor de reglas y, con `ia`, la tarea de IA que lo redacta y propone una reescritura verificada) |
 | GET | `/ia/estado` | Parte 7.2: si Ollama está arrancado, si tiene el modelo y dónde está cargado (GPU o CPU) |
 | GET | `/ia/tareas/{id}` | Partes 7.2 a 7.4: cómo va la tarea de IA (pendiente, en curso, hecha o error) y lo que lleva redactado |
-| POST | `/logs/extraer` | Módulo 3, punto 3.2: busca las consultas de un log JPA/Hibernate (entradas `Hibernate:` y sus valores; `?` → valor o `$n`) |
 | POST | `/logs/analizar` | Módulo 3, punto 3.3: busca las consultas del log, las agrupa por fingerprint y analiza una de cada grupo con el análisis del módulo 2 (sin IA) |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
@@ -260,7 +259,7 @@ docker exec -it sqlanalyzer-postgres psql -U postgres -c "DROP DATABASE tienda_d
     si no hay ninguna inserción en marcha en esa BBDD (aún no ha empezado o ya ha terminado). El estado
     está en memoria (`progreso_insercion`): sirve porque la API corre en un solo proceso. La WebApp lo
     consulta cada segundo (`static/js/carga.js`) si la inserción tarda más de 2 s.
-  - **Pendiente:** la inserción es síncrona. El esquema funcional prevé workers asíncronos para las tareas
+  - **Mejora futura:** la inserción es síncrona. El esquema funcional prevé workers asíncronos para las tareas
     largas; con el límite de 100.000 filas por tabla basta, pero con muchas tablas grandes convendría
     pasarla a un worker.
 
@@ -761,12 +760,13 @@ Plano de logs (`plano_logs/`), separado de los otros dos. Se hace punto por punt
 | 3.1. Carga del `.txt` con la BBDD objetivo y los análisis estático y dinámico | WebApp | Hecho |
 | 3.2. Búsqueda de las consultas: entradas `Hibernate:` y sus valores (`?` → valor o `$n`) | API (`plano_logs/`) | Hecho |
 | 3.3. Análisis de cada consulta distinta con el del módulo 2 | API (`plano_logs/`) | Hecho |
-| 3.4. Almacenamiento de los análisis (ver, descargar y borrar) | WebApp (H2) | Pendiente |
+| 3.4. Almacenamiento de los análisis (ver, descargar y borrar) | WebApp (H2) | Hecho |
 
 El punto 3.1 no usa la API: la WebApp valida el fichero, lo lee y lo guarda en la sesión con sus opciones.
 
-**Punto 3.2, búsqueda de las consultas** (`plano_logs/extraccion.py`). `POST /logs/extraer` recibe
-`{"texto": "..."}` (el log, hasta 20 MB) y responde, sin tocar ninguna BBDD:
+**Punto 3.2, búsqueda de las consultas** (`plano_logs/extraccion.py`). `extraer(texto)` (el log, hasta 20 MB)
+devuelve un `ExtraccionLog` con sus consultas, sin tocar ninguna BBDD. No tiene endpoint propio: lo usa
+`POST /logs/analizar` (punto 3.3), que devuelve cada consulta con estos campos dentro de su grupo:
 
 ```json
 {"total": 2, "consultas": [
@@ -809,6 +809,14 @@ responde:
   estático, ¿SELECT o DML?, plan y motor de reglas. Sin IA (serían decenas de tareas de Ollama).
 - Como máximo se analizan 50 consultas distintas (`MAX_GRUPOS`): cada una puede ejecutar un EXPLAIN ANALYZE;
   `distintas` dice cuántas hay.
+
+**Punto 3.4, almacenamiento** (WebApp, no usa la API): cada análisis con consultas se guarda en la BBDD propia de la
+WebApp (H2, tabla `analisis_logs`) con el usuario, la fecha, el fichero, la BBDD objetivo, las casillas y el resultado
+de `POST /logs/analizar` en JSON (no el log). El panel «Análisis guardados» permite verlo (la misma tabla, con el botón
+al módulo 2), descargarlo en JSON y borrarlo. Permisos como las BBDD del módulo 1: USUARIO solo ve los suyos; ADMIN y
+ANALYST ven todos, pero de los ajenos solo el fichero y el usuario («???» en el resto). Ver, descargar y borrar, cada
+uno solo los suyos, sea cual sea su rol (como los dumps). Si se renombra un
+usuario, sus análisis pasan al nombre nuevo; si se elimina, se borran.
 
 ## Tests
 
