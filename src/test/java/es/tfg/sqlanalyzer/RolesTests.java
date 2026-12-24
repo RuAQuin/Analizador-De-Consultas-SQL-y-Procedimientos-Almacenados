@@ -217,7 +217,9 @@ class RolesTests {
     void usuarioSubeLogs() throws Exception {
         var txt = new org.springframework.mock.web.MockMultipartFile("fichero", "hibernate.txt", "text/plain",
                 "select 1".getBytes());
-        when(api.extraerLog("select 1")).thenReturn(new es.tfg.sqlanalyzer.api.ExtraccionLog(List.of(), 0));
+        when(api.analizarLog(org.mockito.ArgumentMatchers.eq("select 1"), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(new es.tfg.sqlanalyzer.api.AnalisisLog(0, 0, List.of()));
         mvc.perform(multipart("/logs").file(txt).with(csrf()))
            .andExpect(redirectedUrl("/logs"))
            .andExpect(flash().attributeExists("aviso"));

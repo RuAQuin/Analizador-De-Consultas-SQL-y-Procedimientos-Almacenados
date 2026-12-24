@@ -65,6 +65,7 @@ uvicorn sqlanalyzer_api.app:app --reload
 | GET | `/ia/estado` | Parte 7.2: si Ollama está arrancado, si tiene el modelo y dónde está cargado (GPU o CPU) |
 | GET | `/ia/tareas/{id}` | Partes 7.2 a 7.4: cómo va la tarea de IA (pendiente, en curso, hecha o error) y lo que lleva redactado |
 | POST | `/logs/extraer` | Módulo 3, punto 3.2: busca las consultas de un log JPA/Hibernate (entradas `Hibernate:` y sus valores; `?` → valor o `$n`) |
+| POST | `/logs/analizar` | Módulo 3, punto 3.3: busca las consultas del log, las agrupa por fingerprint y analiza una de cada grupo con el análisis del módulo 2 (sin IA) |
 
 `POST /bbdd/ddl` recibe `{"ddl": "CREATE TABLE ..."}` y siempre responde 200:
 
@@ -759,11 +760,10 @@ Plano de logs (`plano_logs/`), separado de los otros dos. Se hace punto por punt
 |-------|-------|--------|
 | 3.1. Carga del `.txt` con la BBDD objetivo y los análisis estático y dinámico | WebApp | Hecho |
 | 3.2. Búsqueda de las consultas: entradas `Hibernate:` y sus valores (`?` → valor o `$n`) | API (`plano_logs/`) | Hecho |
-| 3.3. Análisis de cada consulta distinta con el del módulo 2 | API (`plano_logs/`) | Pendiente |
+| 3.3. Análisis de cada consulta distinta con el del módulo 2 | API (`plano_logs/`) | Hecho |
 | 3.4. Almacenamiento de los análisis (ver, descargar y borrar) | WebApp (H2) | Pendiente |
 
-El punto 3.1 no usa la API: la WebApp valida el fichero, lo lee y lo guarda en la sesión con sus opciones (ver el
-[README de la WebApp](../README.md#módulo-3-logs-jpahibernate)).
+El punto 3.1 no usa la API: la WebApp valida el fichero, lo lee y lo guarda en la sesión con sus opciones.
 
 **Punto 3.2, búsqueda de las consultas** (`plano_logs/extraccion.py`). `POST /logs/extraer` recibe
 `{"texto": "..."}` (el log, hasta 20 MB) y responde, sin tocar ninguna BBDD:
@@ -789,6 +789,27 @@ El punto 3.1 no usa la API: la WebApp valida el fichero, lo lee y lo guarda en l
   dentro de cadenas, identificadores entre comillas o comentarios no son parámetros.
 - Como máximo se devuelven 10 000 consultas; `total` dice cuántas hay.
 
+**Punto 3.3, análisis de cada consulta distinta** (`plano_logs/agrupacion.py`). `POST /logs/analizar` recibe
+`{"texto": "...", "bbdd": "cuatro_dmb", "estatico": true, "analyze": true}` (`bbdd` null: solo análisis estático) y
+responde:
+
+```json
+{"total": 11, "distintas": 9, "grupos": [
+  {"fingerprint": "a92b7441ab59fa7b", "veces": 3, "lineas": [19, 21, 23],
+   "consulta": {"linea": 19, "sql": "...", "analizable": "...", "valores": ["1"], "parametros": 1},
+   "analisis": {"valido": true, "hallazgos": [], "plan": {"modo": "ANALYZE", "coste": 8.31}, "recomendaciones": []}}]}
+```
+
+- **Agrupación:** por el fingerprint de pglast, que no cambia con los valores ni con el número de elementos de un
+  `IN` (`id = 5`, `id = 7` e `id = $1` son la misma consulta). Las que no parsean se agrupan por su texto. Los grupos
+  van en el orden en que aparecen por primera vez.
+- **Representante:** la primera repetición que trae los valores del log (EXPLAIN ANALYZE con datos reales); si
+  ninguna los trae, la primera (plan genérico con `$1...`).
+- **Análisis:** el `analizar_consulta` del módulo 2 (`POST /analisis`) con la BBDD y las casillas pedidas: parseo,
+  estático, ¿SELECT o DML?, plan y motor de reglas. Sin IA (serían decenas de tareas de Ollama).
+- Como máximo se analizan 50 consultas distintas (`MAX_GRUPOS`): cada una puede ejecutar un EXPLAIN ANALYZE;
+  `distintas` dice cuántas hay.
+
 ## Tests
 
 ```bash
@@ -805,6 +826,8 @@ sin llamada se analiza con parámetros y aviso, y que no queda nada: ni la rutin
 
 Los de `test_logs_extraccion.py` (módulo 3, punto 3.2) no necesitan PostgreSQL: entradas en una y varias líneas,
 valores de Hibernate 5 y 6, valores que faltan, lotes, `?` que no son parámetros y el límite de consultas.
+Los de `test_logs_analisis.py` (punto 3.3) tampoco: agrupación por fingerprint, representante con valores, consultas
+que no parsean, análisis estático de cada grupo, BBDD reservada y el límite de grupos.
 
 Los de `test_ia.py` (parte 7.2), `test_ia_redaccion.py` (parte 7.3) y `test_ia_reescritura.py` (parte 7.4) usan un
 Ollama falso (`httpx.MockTransport`, que responde según la sección pedida): no necesitan Ollama ni GPU. Los de la

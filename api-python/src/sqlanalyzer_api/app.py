@@ -24,7 +24,7 @@ from .plano_consultas import (MAX_SQL, analizar_estatico, aviso_tipo, clasificar
 from .plano_datos.ddl import linea_columna
 from .plano_consultas.rutinas import Rutina, rutina
 from .plano_consultas.guion import separar, valores_llamada
-from .plano_logs import extraer
+from .plano_logs import MAX_GRUPOS, agrupar, extraer
 from .plano_datos.ddl import ErrorDdl
 from .ia import ClienteOllama, ColaTareas, Hechos, Tarea, redactar
 
@@ -914,6 +914,59 @@ def extraer_log(peticion: PeticionLog) -> ExtraccionLogDto:
     return ExtraccionLogDto(total=extraccion.total, consultas=[
         ConsultaLogDto(linea=c.linea, sql=c.sql, analizable=c.analizable, valores=list(c.valores),
                        parametros=c.parametros) for c in extraccion.consultas])
+
+
+# Punto 3.3. El log y con qué se analizan sus consultas (como en el módulo 2, sin IA).
+class PeticionAnalisisLog(PeticionLog):
+    # BBDD objetivo del módulo 1. None: solo análisis estático.
+    bbdd: str | None = Field(default=None, max_length=63)
+    estatico: bool = True
+    analyze: bool = True
+
+
+# Una consulta distinta del log y su análisis.
+class GrupoLogDto(BaseModel):
+    # Fingerprint de pglast; None si no parsea.
+    fingerprint: str | None = None
+    # Veces que aparece en el log y en qué líneas.
+    veces: int
+    lineas: list[int]
+    # La que se ha analizado (con los valores del log si los trae alguna de sus repeticiones).
+    consulta: ConsultaLogDto
+    # El análisis del módulo 2.
+    analisis: RespuestaConsulta
+
+
+class AnalisisLogDto(BaseModel):
+    # Consultas encontradas en el log (punto 3.2).
+    total: int
+    # Consultas distintas; si pasa de las analizadas, el resto no se ha analizado (límite de grupos).
+    distintas: int
+    grupos: list[GrupoLogDto]
+
+
+@app.post("/logs/analizar", response_model=AnalisisLogDto)
+def analizar_log(peticion: PeticionAnalisisLog, con: Conexion = Depends(conexion),
+                 cliente_ia: ClienteOllama = Depends(ollama),
+                 tareas: ColaTareas = Depends(cola)) -> AnalisisLogDto:
+    """Módulo 3, punto 3.3: busca las consultas del log (3.2), las agrupa por fingerprint y analiza una de cada grupo
+    con el analizar_consulta del módulo 2 (estático, plan y motor de reglas; sin IA). Como máximo MAX_GRUPOS."""
+    extraccion = extraer(peticion.texto) # Extracción de las consultas.
+    grupos = agrupar(extraccion.consultas) # Agrupación por fingerprint.
+    resultado = []
+    for g in grupos[:MAX_GRUPOS]: # Máximo de consultas distintas (distinto fingerprint).
+        c = g.representante
+        # Formulario de la consulta
+        sub = PeticionConsulta(sql=c.analizable, bbdd=peticion.bbdd, estatico=peticion.estatico,
+                               analyze=peticion.analyze, ia=False)
+        # Grupos de las consultas con el mismo fingerprint.
+        resultado.append(GrupoLogDto(
+            fingerprint=g.fingerprint, veces=g.veces, lineas=g.lineas,
+            consulta=ConsultaLogDto(linea=c.linea, sql=c.sql, analizable=c.analizable, valores=list(c.valores),
+                                    parametros=c.parametros),
+            analisis=analizar_consulta(sub, con, cliente_ia, tareas)))
+    # DTO de las consultas para realizar el análisis.
+    return AnalisisLogDto(total=extraccion.total, distintas=len(grupos), grupos=resultado)
 
 
 def _errores(errores) -> list[ErrorDdlDto]:

@@ -2,7 +2,8 @@ package es.tfg.sqlanalyzer.controller;
 
 import es.tfg.sqlanalyzer.api.ApiNoDisponibleException;
 import es.tfg.sqlanalyzer.api.ApiPythonClient;
-import es.tfg.sqlanalyzer.api.ExtraccionLog;
+import es.tfg.sqlanalyzer.api.AnalisisLog;
+import es.tfg.sqlanalyzer.form.AnalisisForm;
 import es.tfg.sqlanalyzer.logs.LogCargado;
 import es.tfg.sqlanalyzer.service.BbddsObjetivo;
 import jakarta.servlet.http.HttpSession;
@@ -11,6 +12,7 @@ import org.springframework.ui.Model;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -29,10 +31,10 @@ public class LogsController {
     // Punto 3.1: el log cargado por el usuario, en su sesión, hasta que se analiza o se quita.
     static final String SESION_LOG = "logCargado";
 
-    // Punto 3.2: las consultas encontradas en el log cargado, en la sesión junto a él.
+    // Puntos 3.2 y 3.3: las consultas distintas del log cargado y su análisis, en la sesión junto a él.
     static final String SESION_CONSULTAS = "consultasLog";
 
-    private final ApiPythonClient api; // Cliente de la API Python que busca las consultas en el log cargado.
+    private final ApiPythonClient api; // Cliente de la API Python que busca y analiza las consultas del log cargado.
     private final BbddsObjetivo bbddsObjetivo; // Servicio que devuelve las BBDD objetivo del usuario (módulo 1).
 
     // Constructor que inyecta el cliente de la API y el servicio de BBDD objetivo.
@@ -95,16 +97,36 @@ public class LogsController {
         sesion.removeAttribute(SESION_CONSULTAS);
         String cargado = "Fichero «" + nombre + "» cargado (" + log.tamano() + ", " + log.lineas()
                 + (log.lineas() == 1 ? " línea)" : " líneas)");
-        // Punto 3.2: la API busca sus consultas. Si no responde, el fichero queda cargado, sin consultas.
+        // Puntos 3.2 y 3.3: la API busca sus consultas y analiza cada consulta distinta como en el módulo 2.
+        // Si no responde, el fichero queda cargado, sin consultas.
         try {
-            ExtraccionLog extraccion = api.extraerLog(log.texto());
-            sesion.setAttribute(SESION_CONSULTAS, extraccion);
-            ra.addFlashAttribute("aviso", cargado + ": " + encontradas(extraccion));
+            AnalisisLog analisis = api.analizarLog(log.texto(), destino, estatico, analyze);
+            sesion.setAttribute(SESION_CONSULTAS, analisis);
+            ra.addFlashAttribute("aviso", cargado + ": " + encontradas(analisis));
         } catch (ApiNoDisponibleException e) {
             ra.addFlashAttribute("aviso", cargado + ".");
-            ra.addFlashAttribute("error", "No se han podido buscar sus consultas: " + e.getMessage());
+            ra.addFlashAttribute("error", "No se han podido analizar sus consultas: " + e.getMessage());
         }
         return "redirect:/logs";
+    }
+
+    @PostMapping("/consultas/{n}")
+    // Lleva la consulta distinta n (desde 1) al módulo 2 para su análisis individual: el formulario queda relleno con
+    // la consulta analizada y las opciones del log (BBDD objetivo y casillas), sin enviarlo.
+    public String analizarEnModulo2(@PathVariable int n, HttpSession sesion, RedirectAttributes ra) {
+        LogCargado log = (LogCargado) sesion.getAttribute(SESION_LOG);
+        AnalisisLog analisis = (AnalisisLog) sesion.getAttribute(SESION_CONSULTAS);
+        if (log == null || analisis == null || n < 1 || n > analisis.grupos().size()) {
+            ra.addFlashAttribute("error", "Esa consulta ya no está: vuelve a cargar el fichero.");
+            return "redirect:/logs";
+        }
+        AnalisisForm form = new AnalisisForm();
+        form.setSql(analisis.grupos().get(n - 1).consulta().analizable());
+        form.setBbddDestino(log.bbdd());
+        form.setAnalisisEstatico(log.estatico());
+        form.setPermitirAnalyze(log.analyze());
+        ra.addFlashAttribute("form", form);
+        return "redirect:/analisis";
     }
 
     @PostMapping("/quitar")
@@ -116,17 +138,20 @@ public class LogsController {
         return "redirect:/logs";
     }
 
-    // Resumen de la búsqueda (punto 3.2): cuántas consultas y si se han devuelto todas.
-    private static String encontradas(ExtraccionLog extraccion) {
+    // Resumen de la búsqueda y el análisis (puntos 3.2 y 3.3): cuántas consultas, cuántas distintas y si se han
+    // analizado todas.
+    private static String encontradas(AnalisisLog extraccion) {
         // Si no hay ninguna, avisa de que no se ha encontrado ninguna entrada «Hibernate:» (¿spring.jpa.show-sql=true?).
         if (extraccion.total() == 0) {
             return "no tiene ninguna entrada «Hibernate:» (¿spring.jpa.show-sql=true?).";
         }
-        // Si hay alguna, indica cuántas y si se han devuelto todas (la API devuelve como máximo un número de consultas).
-        String texto = extraccion.total() + (extraccion.total() == 1 ? " consulta encontrada" : " consultas encontradas");
-        // La API devuelve como máximo un número de consultas: avisa si el log tiene más.
-        return extraccion.total() > extraccion.consultas().size()
-                ? texto + " (se muestran las " + extraccion.consultas().size() + " primeras)." : texto + ".";
+        // Si hay alguna, indica cuántas y cuántas distintas se han analizado.
+        String texto = extraccion.total() + (extraccion.total() == 1 ? " consulta encontrada" : " consultas encontradas")
+                + ", " + extraccion.distintas() + (extraccion.distintas() == 1 ? " distinta" : " distintas");
+        // La API analiza como máximo un número de consultas distintas: avisa si el log tiene más.
+        return extraccion.distintas() > extraccion.grupos().size()
+                ? texto + " (se analizan las " + extraccion.grupos().size() + " primeras)."
+                : texto + (extraccion.distintas() == 1 ? " analizada." : " analizadas.");
     }
 
     // BBDD objetivo que puede elegir el usuario. Si la API no responde, ninguna y el error.

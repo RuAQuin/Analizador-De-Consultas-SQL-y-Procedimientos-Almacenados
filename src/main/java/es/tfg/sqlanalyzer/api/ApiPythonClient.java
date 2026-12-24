@@ -112,9 +112,12 @@ public class ApiPythonClient {
         return post("/analisis", cuerpo, AnalisisConsulta.class);
     }
 
-    // Módulo 3, punto 3.2: consultas del log JPA/Hibernate «texto» (entradas «Hibernate:»).
-    public ExtraccionLog extraerLog(String texto) {
-        return post("/logs/extraer", Map.of("texto", texto), ExtraccionLog.class);
+    // Módulo 3, puntos 3.2 y 3.3: busca las consultas del log JPA/Hibernate «texto», las agrupa por fingerprint y
+    // analiza una de cada grupo como en el módulo 2 (sin IA) sobre «bbdd» (null: solo análisis estático).
+    public AnalisisLog analizarLog(String texto, String bbdd, boolean estatico, boolean analyze) {
+        Map<String, Object> cuerpo = new HashMap<>(Map.of("texto", texto, "estatico", estatico, "analyze", analyze));
+        cuerpo.put("bbdd", bbdd); // Map.of no admite null.
+        return post("/logs/analizar", cuerpo, AnalisisLog.class);
     }
 
     // Partes 7.2 y 7.3: cómo va la tarea de IA «id» y lo que lleva redactado. Null si no existe o ha caducado.

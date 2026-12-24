@@ -7,7 +7,7 @@ Burgos). Tiene tres módulos:
 |--------|----------|--------|
 | 1. Generación de BBDD | A partir de un DDL y del número de filas de cada tabla, crea la BBDD en PostgreSQL, la llena de datos, la analiza (ANALYZE), la exporta con `pg_dump` y la registra como BBDD objetivo. Opcionalmente, la restaura en el PostgreSQL de otro equipo | Hecho |
 | 2. Análisis de consultas | Hecho |
-| 3. Logs JPA/Hibernate | Cargar un `.txt` de logs, extraer las consultas y analizarlas | En desarrollo (hechos el 3.1, carga del fichero, y el 3.2, búsqueda de las consultas) |
+| 3. Logs JPA/Hibernate | Cargar un `.txt` de logs, extraer las consultas y analizarlas | En desarrollo (hechos el 3.1, carga del fichero, el 3.2, búsqueda de las consultas, y el 3.3, análisis) |
 
 ## Arquitectura
 
@@ -29,34 +29,6 @@ Navegador ──► WebApp (Spring Boot, :8080) ──REST──► API Python (
   login, así que los roles de la WebApp no se pueden saltar por ella.
 
 La API (endpoints, pasos del módulo 1 y sus tests) se documenta en [`api-python/README.md`](api-python/README.md).
-
-## Módulo 3: logs JPA/Hibernate
-
-El log lo aporta el usuario: es la salida de **su** aplicación Spring Boot con `spring.jpa.show-sql=true` (y, si
-quiere los valores de los `?`, `logging.level.org.hibernate.orm.jdbc.bind=TRACE`). SQLAnalyzer no lo genera.
-
-| Punto | Qué hace | Dónde | Estado |
-|-------|----------|-------|--------|
-| 3.1. Carga | Subir el `.txt` con la BBDD objetivo y los análisis estático (pglast) y dinámico (EXPLAIN) con que se analizarán sus consultas | WebApp | Hecho |
-| 3.2. Búsqueda de las consultas | Entradas `Hibernate:` y sus valores (`?` → valor o `$n`) | API (`plano_logs/`) | Hecho |
-| 3.3. Análisis | Cada consulta distinta con el análisis del módulo 2 | API (`plano_logs/`) | Pendiente |
-| 3.4. Almacenamiento | Los análisis guardados, para verlos, descargarlos y borrarlos | WebApp (H2) | Pendiente |
-
-**3.1, carga** (`LogsController`, `logs/LogCargado`):
-
-- Solo `.txt` de hasta 20 MB y que sea texto (un binario renombrado se rechaza). Se lee en UTF-8 (con o sin BOM),
-  UTF-16 con BOM (lo que guarda el `>` de PowerShell 5.1) o, si no es UTF-8 válido, Windows-1252.
-- La BBDD objetivo es una de las del usuario (las mismas que en el módulo 2, `service/BbddsObjetivo`) o ninguna
-  (solo análisis estático). Las casillas «Análisis estático (pglast)» y «Análisis dinámico (EXPLAIN)» son las del
-  módulo 2 y vienen marcadas.
-- El fichero y sus opciones se guardan en la sesión hasta que se analiza o se quita (`POST /logs/quitar`). La página
-  muestra su nombre, tamaño, líneas, opciones y las 15 primeras líneas.
-
-**3.2, búsqueda de las consultas** (`POST /logs/extraer` de la API, ver
-[`api-python/README.md`](api-python/README.md#módulo-3-logs-jpahibernate)): al cargar el fichero, la WebApp pide a
-la API sus consultas y las guarda en la sesión junto a él. La tabla «Consultas encontradas» muestra cada una con su
-línea y la consulta que se analizará: con los valores del log o, si no los trae, parametrizada (`$1...`). Si la API
-no responde, el fichero queda cargado sin consultas y se dice por qué.
 
 ## Arrancar
 
@@ -142,7 +114,7 @@ src/main/java/es/tfg/sqlanalyzer
 ├── SqlAnalyzerApplication.java
 ├── api/           ApiPythonClient (único cliente de la API) y los records de sus respuestas
 │                  (ValidacionDdl, PrototipoDatos, CreacionBbdd, InsercionDatos, AnalisisBbdd,
-│                  ExportacionBbdd, RestauracionBbdd, BbddRegistrada, AnalisisConsulta, ExtraccionLog...)
+│                  ExportacionBbdd, RestauracionBbdd, BbddRegistrada, AnalisisConsulta, ExtraccionLog, AnalisisLog...)
 ├── config/        SecurityConfig, DataInitializer
 ├── controller/    HomeController, BbddController (módulo 1), AnalisisController (módulo 2), LogsController
 │                  (módulo 3), RegistroController, UsuarioController, UploadErrorHandler
@@ -173,7 +145,7 @@ independiente del fichero `./data/sqlanalyzer`.
 | `ServidorTests` | Paso 9: probar conexión, restaurar y recordar la contraseña solo en la sesión |
 | `FilasPorDefectoTests` | Filas que se proponen por defecto en el paso 3 |
 | `AnalisisTests` | Módulo 2: BBDD objetivo que ve cada rol, rechazo de BBDD ajenas, errores de sintaxis con su marca, SQL formateado (escapado), malas prácticas del análisis estático, si admite EXPLAIN o solo análisis estático, y errores de la API |
-| `LogsTests` | Módulo 3: carga del fichero (opciones, BBDD ajena, binarios, codificaciones, vista previa y quitar) y consultas encontradas (tabla, límite, log sin consultas y API parada) |
+| `LogsTests` | Módulo 3: carga del fichero (opciones, BBDD ajena, binarios, codificaciones, vista previa y quitar) y análisis de cada consulta distinta (opciones enviadas, tabla con líneas, veces, incidencias y coste, límite, log sin consultas y API parada) |
 | `RolesTests` | Qué ve y qué puede hacer cada rol (paso 9, registro, dumps, progreso de la carga) |
 | `SecurityTests` | Redirección a login, credenciales, permisos, CSRF, validación de formularios y subida de logs |
 | `UsuarioTests` | Registro público, gestión de usuarios y propietarios de las BBDD al renombrar o eliminar |

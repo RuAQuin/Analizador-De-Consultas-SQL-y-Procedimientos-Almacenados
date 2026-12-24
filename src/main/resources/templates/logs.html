@@ -75,30 +75,42 @@
                 <thead>
                 <tr>
                     <th>#</th>
-                    <th>Línea</th>
+                    <th>Líneas</th>
+                    <th>Veces</th>
                     <th>Consulta</th>
                     <th>Incidencias</th>
                     <th>Coste estimado</th>
                 </tr>
                 </thead>
                 <tbody>
-                <tr th:if="${extraccion == null or #lists.isEmpty(extraccion.consultas)}">
-                    <td colspan="5" class="empty-row">Todavía no se ha analizado ningún fichero.</td>
+                <tr th:if="${extraccion == null or #lists.isEmpty(extraccion.grupos)}">
+                    <td colspan="6" class="empty-row">Todavía no se ha analizado ningún fichero.</td>
                 </tr>
-                <!-- Punto 3.2: cada consulta del log, la que se analizará (con los valores del log o con $1...).
-                     Incidencias y coste llegarán con el análisis (punto 3.3). -->
-                <tr th:each="c, i : ${extraccion?.consultas}">
+                <!-- Punto 3.3: cada consulta distinta del log (agrupadas por fingerprint) y su análisis del módulo 2. -->
+                <tr th:each="g, i : ${extraccion?.grupos}">
                     <td th:text="${i.count}">1</td>
-                    <td th:text="${c.linea}">12</td>
+                    <td th:text="${g.listaLineas()}">12, 40</td>
+                    <td th:text="${g.veces}">2</td>
                     <td>
-                        <code class="code" th:text="${c.analizable}">select ...</code>
-                        <div class="muted" th:if="${!#lists.isEmpty(c.valores)}"
-                             th:text="|Con los valores del log: ${#strings.listJoin(c.valores, ', ')}|"></div>
-                        <div class="muted" th:if="${c.parametros > 0 and #lists.isEmpty(c.valores)}">
-                            El log no trae los valores: se analizará como consulta parametrizada.</div>
+                        <code class="code" th:text="${g.consulta.analizable}">select ...</code>
+                        <div class="muted" th:if="${!#lists.isEmpty(g.consulta.valores)}"
+                             th:text="|Con los valores del log: ${#strings.listJoin(g.consulta.valores, ', ')}|"></div>
+                        <div class="muted" th:if="${g.consulta.parametros > 0 and #lists.isEmpty(g.consulta.valores)}">
+                            El log no trae los valores: se analiza como consulta parametrizada.</div>
+                        <!-- Lleva la consulta al módulo 2 con el formulario relleno (consulta, BBDD y casillas). -->
+                        <form th:action="@{/logs/consultas/{n}(n=${i.count})}" method="post">
+                            <button type="submit" class="btn">Analizar en el módulo 2</button>
+                        </form>
                     </td>
-                    <td>—</td>
-                    <td>—</td>
+                    <td>
+                        <span th:if="${#lists.isEmpty(g.incidencias())}">Ninguna</span>
+                        <ul th:unless="${#lists.isEmpty(g.incidencias())}">
+                            <li th:each="t : ${g.incidencias()}" th:text="${t}">Aviso: SELECT *</li>
+                        </ul>
+                    </td>
+                    <td th:text="${g.analisis.plan != null and g.analisis.plan.coste != null}
+                                 ? |${#numbers.formatDecimal(g.analisis.plan.coste, 1, 2)} (${g.analisis.plan.etiqueta()})|
+                                 : '—'">—</td>
                 </tr>
                 </tbody>
             </table>
